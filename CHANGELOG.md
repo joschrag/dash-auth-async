@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `current_user()` returns the logged-in user, or `None`. Unlike reading `session["user"]`, it also works in WebSocket and streaming callbacks, where no session is readable
+- `OIDCAuth(session_max_age=...)`: an idle timeout in seconds that ends the login after that long without a request. It behaves the same on Flask, Quart and FastAPI
+
 ## [2.0.0] - 2026-11-22
 
 ### Changed

@@ -34,6 +34,20 @@ auth.register_provider(
 
 Once this is done, connecting to your app will automatically redirect to the IDP login page.
 
+## Session timeout
+
+Pass `session_max_age` (seconds) to log users out after a period of inactivity:
+
+```python
+auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_max_age=30 * 60)
+```
+
+The timeout restarts with every request, on Flask, Quart and FastAPI alike. It ends
+only the app's session: the user is still logged in at the IdP, so the next visit
+may sign them straight back in. Already-open WebSocket connections are not closed
+when the session expires. On FastAPI, if you installed your own `SessionMiddleware`,
+set `max_age` on it instead (`session_max_age` is then ignored with a warning).
+
 ## Running behind a reverse proxy
 
 > **Behavior change.** Earlier versions rewrote the OIDC callback host from the

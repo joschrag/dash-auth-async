@@ -5,9 +5,11 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Callable, MutableMapping
 from contextvars import ContextVar
+from datetime import timedelta
 from typing import Any
 from weakref import WeakKeyDictionary
 
@@ -206,20 +208,48 @@ class Backend(ABC):
         """
         return result
 
-    def setup_session(  # noqa: PLR6301
-        self, server, secret_key: str | None, secure_session: bool = False
+    def setup_session(
+        self,
+        server,
+        secret_key: str | None,
+        secure_session: bool = False,
+        max_age: int | None = None,
     ) -> None:
         """Install session support on the server.
 
         Flask/Quart store a ``secret_key`` attribute and harden the session
         cookie via ``SESSION_COOKIE_*`` config. FastAPI overrides this to add
         ``SessionMiddleware`` (and wires ``secure_session`` to ``https_only``).
+
+        ``max_age`` (seconds) is an idle timeout: the session expires that long
+        after the user's last request. Flask/Quart check the cookie's signed
+        timestamp against ``PERMANENT_SESSION_LIFETIME`` on load, but only
+        re-sign a *permanent* session on every request — so logged-in sessions
+        are marked permanent to slide the timeout, matching Starlette.
         """
         if secret_key is not None:
             server.secret_key = secret_key
         if secure_session:
             server.config["SESSION_COOKIE_SECURE"] = True
             server.config["SESSION_COOKIE_HTTPONLY"] = True
+        if max_age is None:
+            return
+        server.config["PERMANENT_SESSION_LIFETIME"] = timedelta(seconds=max_age)
+
+        def make_permanent() -> None:
+            # Only logged-in sessions: setting `permanent` writes a key, which
+            # would hand every anonymous visitor a cookie.
+            if self.session_get("user") is not None:
+                self.session.permanent = True  # ty: ignore[unresolved-attribute]
+
+        if self.is_async:
+
+            async def make_permanent_async() -> None:  # noqa: RUF029 — Quart hook must be a coroutine to skip its thread hop
+                make_permanent()
+
+            server.before_request(make_permanent_async)
+        else:
+            server.before_request(make_permanent)
 
     def session_configured(self, server) -> bool:  # noqa: PLR6301
         """Whether the server can store a session.
@@ -660,9 +690,16 @@ class FastAPIBackend(Backend):
         )
 
     def setup_session(
-        self, server, secret_key: str | None, secure_session: bool = False
+        self,
+        server,
+        secret_key: str | None,
+        secure_session: bool = False,
+        max_age: int | None = None,
     ) -> None:
         """Install Starlette ``SessionMiddleware`` from ``secret_key``.
+
+        ``max_age`` maps to the middleware's ``max_age``, which already slides:
+        Starlette re-signs a non-empty session on every response.
 
         ``secure_session`` is wired to ``https_only`` so the parity with
         Flask/Quart's ``SESSION_COOKIE_SECURE`` is honored rather than
@@ -677,13 +714,24 @@ class FastAPIBackend(Backend):
         """
         existing = self._session_middleware(server)
         if existing is not None:
+            if max_age is not None:
+                warnings.warn(
+                    "session_max_age is ignored: a SessionMiddleware is already "
+                    "installed. Pass max_age to that middleware instead.",
+                    stacklevel=3,
+                )
             server.user_middleware.remove(existing)
             server.user_middleware.insert(0, existing)
             return
         if secret_key is None:
             return
+        # Starlette's max_age=None means "no expiry", not "default": omit it.
+        extra = {} if max_age is None else {"max_age": max_age}
         server.add_middleware(
-            SessionMiddleware, secret_key=secret_key, https_only=secure_session
+            SessionMiddleware,
+            secret_key=secret_key,
+            https_only=secure_session,
+            **extra,
         )
 
     def session_configured(self, server) -> bool:

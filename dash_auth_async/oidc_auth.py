@@ -49,6 +49,7 @@ class OIDCAuth(Auth):
         logout_page: str | Response | None = None,
         secure_session: bool = False,
         backend: Backend | None = None,
+        session_max_age: int | None = None,
     ):
         """Secure a Dash app through OpenID Connect.
 
@@ -106,6 +107,10 @@ class OIDCAuth(Auth):
         backend : Backend, optional
             Framework adapter to use, by default None (detected from the
             server type).
+        session_max_age : int, optional
+            Idle timeout in seconds: the login expires this long after the
+            user's last request, by default None (the framework default).
+            Ends the local session only, not the session at the IdP.
 
         Raises:
             RuntimeError: if ``app.server.secret_key`` is not defined.
@@ -141,7 +146,9 @@ class OIDCAuth(Auth):
             ]
         ).bind("")
 
-        self.backend.setup_session(app.server, secret_key, secure_session)
+        self.backend.setup_session(
+            app.server, secret_key, secure_session, max_age=session_max_age
+        )
 
         if not self.backend.session_configured(app.server):
             raise RuntimeError("""

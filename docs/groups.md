@@ -3,6 +3,9 @@
 `dash_auth_async` provides a convenient way to secure parts of your app based on user groups.
 
 The following utilities are defined:
+* `current_user`: Returns the logged-in user (e.g. `{"email": ..., "groups": [...]}`), or None if
+  the user is not authenticated. Use it instead of `session["user"]`: it also works in WebSocket
+  and streaming callbacks, where the session can't be read.
 * `list_groups`: Returns the groups of the current user, or None if the user is not authenticated.
 * `check_groups`: Checks the current user groups against the provided list of groups.
   Available group checks are `one_of`, `all_of` and `none_of`.
