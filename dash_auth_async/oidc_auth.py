@@ -4,6 +4,7 @@ import inspect
 import logging
 import os
 import re
+from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -50,6 +51,7 @@ class OIDCAuth(Auth):
         secure_session: bool = False,
         backend: Backend | None = None,
         session_max_age: int | None = None,
+        session_lifetime: timedelta | None = None,
     ):
         """Secure a Dash app through OpenID Connect.
 
@@ -111,13 +113,25 @@ class OIDCAuth(Auth):
             Idle timeout in seconds: the login expires this long after the
             user's last request, by default None (the framework default).
             Ends the local session only, not the session at the IdP.
+        session_lifetime : datetime.timedelta, optional
+            Absolute lifetime of a login session, by default None (no expiry).
+            When set, a session whose login is older than this is rejected on
+            every request (and over WebSocket) and the user is redirected to
+            re-authenticate. A custom ``after_logged_in`` must call
+            ``super().after_logged_in`` (which stamps the login time), or the
+            session counts as expired immediately.
 
         Raises:
             RuntimeError: if ``app.server.secret_key`` is not defined.
             Exception: if the login or callback route lacks an ``<idp>``
                 placeholder.
         """
-        super().__init__(app, public_routes=public_routes, backend=backend)
+        super().__init__(
+            app,
+            public_routes=public_routes,
+            backend=backend,
+            session_lifetime=session_lifetime,
+        )
 
         if isinstance(force_https_callback, str):
             self.force_https_callback = force_https_callback in os.environ
@@ -448,6 +462,7 @@ class OIDCAuth(Auth):
             A redirect response to the app's base URL.
         """
         if user:
+            self._stamp_login_time(user)
             self.session["user"] = user
             self.session["idp"] = idp
             ensure_session_id(self.session)

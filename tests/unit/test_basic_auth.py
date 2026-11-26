@@ -6,6 +6,7 @@ flask.request, so no mocking is needed). C1 injects a recording backend via
 ``detect_backend`` to observe construction order.
 """
 
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -67,6 +68,21 @@ def test_valid_credentials_are_authorized():
     token = base64.b64encode(b"alice:secret").decode()
     with app.server.test_request_context(headers={"Authorization": f"Basic {token}"}):
         assert auth.is_authorized() is True
+
+
+@pytest.mark.parametrize("lifetime", [timedelta(hours=1), None])
+def test_auth_time_stamped_only_with_a_session_lifetime(lifetime):
+    """A login stamps ``_auth_time`` for the lifetime check, but only when a
+    ``session_lifetime`` is set: otherwise ``session["user"]`` stays exactly
+    what upstream dash-auth stores (the parity tests compare it).
+    """
+    import base64
+
+    app, auth = _basic_auth_app(session_lifetime=lifetime)
+    token = base64.b64encode(b"alice:secret").decode()
+    with app.server.test_request_context(headers={"Authorization": f"Basic {token}"}):
+        assert auth.is_authorized() is True
+        assert ("_auth_time" in auth.session["user"]) is (lifetime is not None)
 
 
 def test_wrong_password_is_unauthorized():

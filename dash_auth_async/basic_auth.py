@@ -5,6 +5,7 @@ import binascii
 import hmac
 import logging
 from collections.abc import Callable
+from datetime import timedelta
 from typing import cast
 
 from dash import Dash
@@ -27,6 +28,7 @@ class BasicAuth(Auth):
         user_groups: UserGroups | Callable[[str], UserGroups] | None = None,
         secret_key: str | None = None,
         backend: Backend | None = None,
+        session_lifetime: timedelta | None = None,
     ):
         """Add basic authentication to Dash.
 
@@ -55,6 +57,11 @@ class BasicAuth(Auth):
             that key in your code.
         :param backend: framework adapter to use; ``None`` (default) detects
             it from the server type.
+        :param session_lifetime: absolute session lifetime; once elapsed the
+            user must re-authenticate. ``None`` (default) means no expiry. Note
+            that Basic auth re-checks the ``Authorization`` header the browser
+            re-sends on every request, so the session is continually renewed and
+            this cap is effectively moot for ``BasicAuth``.
 
         Raises:
             ValueError: if both ``auth_func`` and ``username_password_list``
@@ -86,7 +93,12 @@ class BasicAuth(Auth):
                 if isinstance(username_password_list, dict)
                 else {k: v for k, v in username_password_list}
             )
-        super().__init__(app, public_routes=public_routes, backend=backend)
+        super().__init__(
+            app,
+            public_routes=public_routes,
+            backend=backend,
+            session_lifetime=session_lifetime,
+        )
 
         # After super().__init__: self.backend now exists, and the auth
         # middleware is registered, so SessionMiddleware (added here) lands
@@ -132,14 +144,16 @@ class BasicAuth(Auth):
                 reference.encode("utf-8"), password.encode("utf-8")
             ) and (stored_password is not None)
         if authorized:
+            if self._user_groups_dict is not None:
+                groups = self._user_groups_dict.get(username, [])
+            elif self._user_groups_func is not None:
+                groups = self._user_groups_func(username)
+            else:
+                groups = []
+            user = {"email": username, "groups": groups}
+            self._stamp_login_time(user)
             try:
-                self.session["user"] = {"email": username, "groups": []}
-                if self._user_groups_dict is not None:
-                    self.session["user"]["groups"] = self._user_groups_dict.get(
-                        username, []
-                    )
-                elif self._user_groups_func is not None:
-                    self.session["user"]["groups"] = self._user_groups_func(username)
+                self.session["user"] = user
             except RuntimeError:
                 logging.warning("Session is not available. Have you set a secret key?")
         return authorized

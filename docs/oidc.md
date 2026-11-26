@@ -48,6 +48,24 @@ may sign them straight back in. Already-open WebSocket connections are not close
 when the session expires. On FastAPI, if you installed your own `SessionMiddleware`,
 set `max_age` on it instead (`session_max_age` is then ignored with a warning).
 
+Pass `session_lifetime` to also cap the total length of a login, however active the
+user is: once that much time has passed since login, the session is rejected on every
+request (and on WebSocket callbacks) and the user is sent back to the IDP.
+
+```python
+from datetime import timedelta
+
+auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_lifetime=timedelta(hours=8))
+```
+
+The two combine: `session_max_age` catches abandoned tabs, `session_lifetime` limits how
+long a stolen cookie stays useful. Sessions that predate `session_lifetime` carry no
+login time and are re-challenged once. A custom `after_logged_in` must call
+`super().after_logged_in(...)`, which stamps the login time. `BasicAuth` accepts
+`session_lifetime` too, but the browser re-sends the credentials on every request and so
+renews the session each time — there it only bounds how long an open WebSocket keeps
+working without a fresh HTTP request.
+
 ## Running behind a reverse proxy
 
 > **Behavior change.** Earlier versions rewrote the OIDC callback host from the

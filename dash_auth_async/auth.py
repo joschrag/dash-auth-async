@@ -1,6 +1,8 @@
 """Framework-agnostic authentication base class for Dash."""
 
+import time
 from abc import ABC, abstractmethod
+from datetime import timedelta
 from urllib.parse import unquote
 
 from dash import Dash
@@ -38,6 +40,7 @@ class Auth(ABC):
         app: Dash,
         public_routes: list | None = None,
         backend: Backend | None = None,
+        session_lifetime: timedelta | None = None,
         **obsolete,
     ):
         """Auth base class for authentication in Dash.
@@ -48,6 +51,12 @@ class Auth(ABC):
         :param backend: framework adapter to use. ``None`` (default) detects it
             from the server type; pass a custom ``Backend`` for a server that
             is not Flask, Quart or FastAPI.
+        :param session_lifetime: absolute lifetime of a login session. When set,
+            a session whose login is older than this is rejected on every
+            request and the user must re-authenticate. ``None`` (default) means
+            no expiry. Requires a configured session (``secret_key``). The
+            login time is read from ``session["user"]["_auth_time"]``; a
+            subclass that writes the session user itself must set it.
 
         Raises:
             TypeError: if any deprecated/unexpected keyword argument is passed.
@@ -57,6 +66,7 @@ class Auth(ABC):
             raise TypeError(f"Auth got unexpected keyword arguments: {list(obsolete)}")
 
         self.app = app
+        self._session_lifetime = session_lifetime
         self.backend = backend if backend is not None else detect_backend(app.server)
         register_backend(app.server, self.backend)
         set_active_backend(self.backend)
@@ -115,6 +125,15 @@ class Auth(ABC):
         Returns:
             None to allow the request, or a login response to reject it.
         """
+        # Drop an expired session user so the grant below re-challenges it
+        # (and the cleared session re-saves, dropping the stale cookie).
+        if self._session_lifetime is not None:
+            try:
+                if self._is_expired(self.session.get("user")):
+                    self.session.pop("user", None)
+            except RuntimeError:
+                pass  # no session configured -> no session user to expire
+
         is_callback = path == self._callback_path()
         if is_callback:
             # Treat a missing, unparseable or non-object body (valid JSON
@@ -178,7 +197,37 @@ class Auth(ABC):
         if self._is_public_routing_callback(payload):
             return True
 
-        return user is not None
+        return user is not None and not self._is_expired(user)
+
+    def _stamp_login_time(self, user: dict) -> None:
+        """Record the login time on ``user`` for the ``session_lifetime`` check.
+
+        Only when a lifetime is set: an unconditional key would change the
+        ``session["user"]`` apps read (and diverge from upstream dash-auth).
+        """
+        if self._session_lifetime is not None:
+            user["_auth_time"] = time.time()
+
+    def _is_expired(self, user: dict | None) -> bool:
+        """Whether a session user has outlived ``session_lifetime``.
+
+        Pure check, no I/O. Returns ``False`` when no lifetime is configured or
+        there is no user. A user without a usable ``_auth_time`` login stamp
+        counts as expired (fail closed): its age cannot be bounded, so a
+        session written before the lifetime was configured is re-challenged
+        once rather than living forever.
+
+        :param user: ``session["user"]`` or ``None``.
+
+        Returns:
+            True if the absolute session lifetime has elapsed since login.
+        """
+        if self._session_lifetime is None or not user:
+            return False
+        auth_time = user.get("_auth_time")
+        if not isinstance(auth_time, (int, float)):
+            return True
+        return (time.time() - auth_time) > self._session_lifetime.total_seconds()
 
     def _is_public_routing_callback(self, body: dict) -> bool:
         """Whether ``body`` invokes a routing callback on a public pathname.
