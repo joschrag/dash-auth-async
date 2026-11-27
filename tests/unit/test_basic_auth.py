@@ -71,14 +71,14 @@ def test_valid_credentials_are_authorized():
 
 
 @pytest.mark.parametrize("lifetime", [timedelta(hours=1), None])
-def test_auth_time_stamped_only_with_a_session_lifetime(lifetime):
+def test_auth_time_stamped_only_with_a_session_absolute_timeout(lifetime):
     """A login stamps ``_auth_time`` for the lifetime check, but only when a
-    ``session_lifetime`` is set: otherwise ``session["user"]`` stays exactly
+    ``session_absolute_timeout`` is set: otherwise ``session["user"]`` stays exactly
     what upstream dash-auth stores (the parity tests compare it).
     """
     import base64
 
-    app, auth = _basic_auth_app(session_lifetime=lifetime)
+    app, auth = _basic_auth_app(session_absolute_timeout=lifetime)
     token = base64.b64encode(b"alice:secret").decode()
     with app.server.test_request_context(headers={"Authorization": f"Basic {token}"}):
         assert auth.is_authorized() is True

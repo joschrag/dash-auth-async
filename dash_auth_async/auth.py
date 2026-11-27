@@ -60,7 +60,7 @@ class Auth(ABC):
         app: Dash,
         public_routes: list | None = None,
         backend: Backend | None = None,
-        session_lifetime: Duration | None = None,
+        session_absolute_timeout: Duration | None = None,
         **obsolete,
     ):
         """Auth base class for authentication in Dash.
@@ -71,7 +71,7 @@ class Auth(ABC):
         :param backend: framework adapter to use. ``None`` (default) detects it
             from the server type; pass a custom ``Backend`` for a server that
             is not Flask, Quart or FastAPI.
-        :param session_lifetime: absolute lifetime of a login session, in
+        :param session_absolute_timeout: absolute lifetime of a login session, in
             seconds or as a ``timedelta``. When set,
             a session whose login is older than this is rejected on every
             request and the user must re-authenticate. ``None`` (default) means
@@ -87,7 +87,9 @@ class Auth(ABC):
             raise TypeError(f"Auth got unexpected keyword arguments: {list(obsolete)}")
 
         self.app = app
-        self._session_lifetime = as_timedelta(session_lifetime, "session_lifetime")
+        self._session_absolute_timeout = as_timedelta(
+            session_absolute_timeout, "session_absolute_timeout"
+        )
         self.backend = backend if backend is not None else detect_backend(app.server)
         register_backend(app.server, self.backend)
         set_active_backend(self.backend)
@@ -148,7 +150,7 @@ class Auth(ABC):
         """
         # Drop an expired session user so the grant below re-challenges it
         # (and the cleared session re-saves, dropping the stale cookie).
-        if self._session_lifetime is not None:
+        if self._session_absolute_timeout is not None:
             try:
                 if self._is_expired(self.session.get("user")):
                     self.session.pop("user", None)
@@ -221,18 +223,18 @@ class Auth(ABC):
         return user is not None and not self._is_expired(user)
 
     def _stamp_login_time(self, user: dict | None) -> None:
-        """Record the login time on ``user`` for the ``session_lifetime`` check.
+        """Record the login time on ``user`` for the ``session_absolute_timeout`` check.
 
         Only when a lifetime is set: an unconditional key would change the
         ``session["user"]`` apps read (and diverge from upstream dash-auth).
         """
         # Always overwrites, so an IdP claim named ``_auth_time`` can't pin a
         # session's age.
-        if user and self._session_lifetime is not None:
+        if user and self._session_absolute_timeout is not None:
             user["_auth_time"] = time.time()
 
     def _is_expired(self, user: dict | None) -> bool:
-        """Whether a session user has outlived ``session_lifetime``.
+        """Whether a session user has outlived ``session_absolute_timeout``.
 
         Pure check, no I/O. Returns ``False`` when no lifetime is configured or
         there is no user. A user without a usable ``_auth_time`` login stamp
@@ -245,12 +247,14 @@ class Auth(ABC):
         Returns:
             True if the absolute session lifetime has elapsed since login.
         """
-        if self._session_lifetime is None or not user:
+        if self._session_absolute_timeout is None or not user:
             return False
         auth_time = user.get("_auth_time")
         if not isinstance(auth_time, (int, float)):
             return True
-        return (time.time() - auth_time) > self._session_lifetime.total_seconds()
+        return (
+            time.time() - auth_time
+        ) > self._session_absolute_timeout.total_seconds()
 
     def _is_public_routing_callback(self, body: dict) -> bool:
         """Whether ``body`` invokes a routing callback on a public pathname.

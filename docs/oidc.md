@@ -36,34 +36,52 @@ Once this is done, connecting to your app will automatically redirect to the IDP
 
 ## Session timeout
 
-Pass `session_max_age` (seconds or a `datetime.timedelta`) to log users out after a period of inactivity:
+Pass `session_idle_timeout` (seconds or a `datetime.timedelta`) to log users out after a period of inactivity:
 
 ```python
-auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_max_age=30 * 60)
+auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_idle_timeout=30 * 60)
 ```
 
-The timeout restarts with every request, on Flask, Quart and FastAPI alike. It ends
+The timeout restarts with every HTTP request, on Flask, Quart and FastAPI alike. It ends
 only the app's session: the user is still logged in at the IdP, so the next visit
 may sign them straight back in. Already-open WebSocket connections are not closed
 when the session expires. On FastAPI, if you installed your own `SessionMiddleware`,
-set `max_age` on it instead (`session_max_age` is then ignored with a warning).
+set `max_age` on it instead (`session_idle_timeout` is then ignored with a warning).
 
-Pass `session_lifetime` to also cap the total length of a login, however active the
+> **⚠️ "Idle" means no HTTP requests, not no user activity.** The timeout is measured
+> from the last request that reached the server, so anything the page does by itself
+> counts as activity:
+>
+> - **`dcc.Interval` shorter than the timeout:** every tick fires a callback request
+>   and restarts the timer, so an abandoned tab with a 10 s interval **never** times out.
+> - **`dcc.Interval` longer than the timeout:** the session expires between ticks. The
+>   user isn't told when it happens: the logout only takes effect on the next request,
+>   and a callback request can't follow the login redirect, so the page stays on screen
+>   with failing callbacks until it is reloaded.
+> - **WebSocket callbacks** (`websocket=True`) don't restart the timer, because no cookie
+>   is written over a WebSocket. A user who only triggers WebSocket callbacks times out
+>   while active; their open socket keeps working until it reconnects.
+>
+> To log out on real inactivity (no mouse or keyboard input), track it in the browser,
+> e.g. a clientside callback that redirects to the logout route, and pause intervals
+> while the user is idle. Set `session_absolute_timeout` as a hard upper bound either way.
+
+Pass `session_absolute_timeout` to also cap the total length of a login, however active the
 user is: once that much time has passed since login, the session is rejected on every
 request (and on WebSocket callbacks) and the user is sent back to the IDP.
 
 ```python
 from datetime import timedelta
 
-auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_lifetime=timedelta(hours=8))
+auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_absolute_timeout=timedelta(hours=8))
 ```
 
-Both accept seconds or a `timedelta`, and must be positive. The two combine: `session_max_age` catches abandoned tabs, `session_lifetime` limits how
-long a stolen cookie stays useful. Sessions that predate `session_lifetime` carry no
+Both accept seconds or a `timedelta`, and must be positive. The two combine: `session_idle_timeout` ends sessions that stop sending requests,
+`session_absolute_timeout` limits how long a stolen cookie stays useful. Sessions that predate `session_absolute_timeout` carry no
 login time and are re-challenged once. The login time is stamped on the IdP `user` dict
 before `after_logged_in` runs; an override that stores a *different* dict as
 `session["user"]` must copy its `_auth_time` key. `BasicAuth` accepts
-`session_lifetime` too, but the browser re-sends the credentials on every request and so
+`session_absolute_timeout` too, but the browser re-sends the credentials on every request and so
 renews the session each time — there it only bounds how long an open WebSocket keeps
 working without a fresh HTTP request.
 

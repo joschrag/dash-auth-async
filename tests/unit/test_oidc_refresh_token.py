@@ -26,7 +26,7 @@ def test_offline_access_login_does_not_store_the_refresh_token():
     auth.app = Dash(__name__)
     auth.backend = SimpleNamespace(session={}, redirect=lambda url: url)
     auth.log_signins = False
-    auth._session_lifetime = None
+    auth._session_absolute_timeout = None
     auth.get_oauth_client = lambda idp: SimpleNamespace(
         client_kwargs={"scope": "openid email offline_access"}
     )

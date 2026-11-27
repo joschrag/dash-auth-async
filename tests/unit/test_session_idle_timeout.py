@@ -1,4 +1,4 @@
-"""``session_max_age`` is a sliding idle timeout on every backend."""
+"""``session_idle_timeout`` is a sliding idle timeout on every backend."""
 
 import asyncio
 import time
@@ -138,5 +138,5 @@ def test_fastapi_warns_when_user_middleware_already_installed():
 
     app = fastapi.FastAPI()
     app.add_middleware(SessionMiddleware, secret_key="mine")
-    with pytest.warns(UserWarning, match="session_max_age is ignored"):
+    with pytest.warns(UserWarning, match="session_idle_timeout is ignored"):
         FastAPIBackend().setup_session(app, "Test!", max_age=MAX_AGE)

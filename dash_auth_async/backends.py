@@ -716,7 +716,7 @@ class FastAPIBackend(Backend):
         if existing is not None:
             if max_age is not None:
                 warnings.warn(
-                    "session_max_age is ignored: a SessionMiddleware is already "
+                    "session_idle_timeout is ignored: a SessionMiddleware is already "
                     "installed. Pass max_age to that middleware instead.",
                     stacklevel=3,
                 )

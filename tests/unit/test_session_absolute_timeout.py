@@ -49,8 +49,12 @@ class FakeBackend(Backend):
 class SessionAuth(Auth):
     """Auth whose authorization mirrors OIDC: a session user means logged in."""
 
-    def __init__(self, app, session_lifetime=None):
-        super().__init__(app, backend=FakeBackend(), session_lifetime=session_lifetime)
+    def __init__(self, app, session_absolute_timeout=None):
+        super().__init__(
+            app,
+            backend=FakeBackend(),
+            session_absolute_timeout=session_absolute_timeout,
+        )
 
     def is_authorized(self):
         return "user" in self.session
@@ -71,21 +75,21 @@ def _logged_in(auth, age_seconds=0.0):
 
 
 def test_expired_session_is_dropped_and_challenged():
-    auth = SessionAuth(Dash(__name__), session_lifetime=ONE_HOUR)
+    auth = SessionAuth(Dash(__name__), session_absolute_timeout=ONE_HOUR)
     _logged_in(auth, age_seconds=3700)  # > 1h old
     assert auth._authorize("/private", None) == "LOGIN"
     assert "user" not in auth.backend.session  # popped, so the cookie re-saves
 
 
 def test_fresh_session_passes():
-    auth = SessionAuth(Dash(__name__), session_lifetime=ONE_HOUR)
+    auth = SessionAuth(Dash(__name__), session_absolute_timeout=ONE_HOUR)
     _logged_in(auth, age_seconds=10)  # well within 1h
     assert auth._authorize("/private", None) is None
     assert "user" in auth.backend.session
 
 
 def test_no_lifetime_never_expires():
-    auth = SessionAuth(Dash(__name__), session_lifetime=None)
+    auth = SessionAuth(Dash(__name__), session_absolute_timeout=None)
     _logged_in(auth, age_seconds=10**9)  # ancient
     assert auth._authorize("/private", None) is None
     assert "user" in auth.backend.session
@@ -96,7 +100,7 @@ def test_user_without_usable_stamp_is_expired(stamp):
     """With a lifetime configured, a session whose age cannot be bounded (no
     ``_auth_time``, e.g. written before the lifetime was turned on) must fail
     closed and be re-challenged, not live forever."""
-    auth = SessionAuth(Dash(__name__), session_lifetime=ONE_HOUR)
+    auth = SessionAuth(Dash(__name__), session_absolute_timeout=ONE_HOUR)
     auth.backend.session["user"] = {"email": "a@b.com", **stamp}
     assert auth._authorize("/private", None) == "LOGIN"
     assert "user" not in auth.backend.session
@@ -104,7 +108,7 @@ def test_user_without_usable_stamp_is_expired(stamp):
 
 
 def test_unstamped_user_never_expires_without_a_lifetime():
-    auth = SessionAuth(Dash(__name__), session_lifetime=None)
+    auth = SessionAuth(Dash(__name__), session_absolute_timeout=None)
     auth.backend.session["user"] = {"email": "a@b.com"}
     assert auth._authorize("/private", None) is None
 
@@ -113,19 +117,19 @@ def test_unstamped_user_never_expires_without_a_lifetime():
 
 
 def test_authorize_ws_rejects_expired_user():
-    auth = SessionAuth(Dash(__name__), session_lifetime=ONE_HOUR)
+    auth = SessionAuth(Dash(__name__), session_absolute_timeout=ONE_HOUR)
     expired = {"email": "a@b.com", "_auth_time": time.time() - 3700}
     assert auth.authorize_ws(WS_PAYLOAD, expired) is False
 
 
 def test_authorize_ws_allows_fresh_user():
-    auth = SessionAuth(Dash(__name__), session_lifetime=ONE_HOUR)
+    auth = SessionAuth(Dash(__name__), session_absolute_timeout=ONE_HOUR)
     fresh = {"email": "a@b.com", "_auth_time": time.time()}
     assert auth.authorize_ws(WS_PAYLOAD, fresh) is True
 
 
 def test_authorize_ws_no_lifetime_ignores_stamp():
-    auth = SessionAuth(Dash(__name__), session_lifetime=None)
+    auth = SessionAuth(Dash(__name__), session_absolute_timeout=None)
     ancient = {"email": "a@b.com", "_auth_time": time.time() - 10**9}
     assert auth.authorize_ws(WS_PAYLOAD, ancient) is True
 
@@ -144,7 +148,7 @@ def test_after_logged_in_stamps_auth_time_only_with_a_lifetime(lifetime):
     auth.app = Dash(__name__)
     auth.backend = FakeBackend()
     auth.log_signins = False
-    auth._session_lifetime = lifetime
+    auth._session_absolute_timeout = lifetime
     auth.get_oauth_client = lambda idp: SimpleNamespace(client_kwargs={"scope": ""})
 
     user = {"email": "a.b@mail.com", "groups": ["viewer"]}
@@ -169,7 +173,7 @@ def test_ws_public_callback_does_not_expose_an_expired_user(monkeypatch):
     )
 
     app = Dash(__name__)
-    auth = SessionAuth(app, session_lifetime=ONE_HOUR)
+    auth = SessionAuth(app, session_absolute_timeout=ONE_HOUR)
     app.server.config[PUBLIC_CALLBACKS] = ["pub.children"]
     expired = {"email": "a@b.com", "groups": ["admin"], "_auth_time": 0.0}
     monkeypatch.setattr(
@@ -217,7 +221,7 @@ def test_login_is_stamped_even_if_after_logged_in_skips_super(is_async, monkeypa
     monkeypatch.setattr(backend, "coerce_response", lambda rv: rv)
     auth = object.__new__(NoSuperOIDC)
     auth.backend = backend
-    auth._session_lifetime = ONE_HOUR
+    auth._session_absolute_timeout = ONE_HOUR
     auth.oauth = SimpleNamespace(_registry={"idp": None})
     auth.get_oauth_client = lambda idp: None
     auth.get_oauth_kwargs = lambda idp: {}
@@ -242,13 +246,13 @@ def test_as_timedelta_rejects_non_positive(value):
         as_timedelta(value, "x")
 
 
-def test_session_lifetime_accepts_seconds():
-    auth = SessionAuth(Dash(__name__), session_lifetime=3600)
-    assert auth._session_lifetime == ONE_HOUR
+def test_session_absolute_timeout_accepts_seconds():
+    auth = SessionAuth(Dash(__name__), session_absolute_timeout=3600)
+    assert auth._session_absolute_timeout == ONE_HOUR
 
 
 @pytest.mark.parametrize("value", [1800, timedelta(minutes=30)])
-def test_oidc_session_max_age_accepts_seconds_and_timedelta(value):
+def test_oidc_session_idle_timeout_accepts_seconds_and_timedelta(value):
     app = Dash(__name__)
-    OIDCAuth(app, secret_key="Test!", session_max_age=value)
+    OIDCAuth(app, secret_key="Test!", session_idle_timeout=value)
     assert app.server.config["PERMANENT_SESSION_LIFETIME"] == timedelta(minutes=30)

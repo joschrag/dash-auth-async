@@ -50,8 +50,8 @@ class OIDCAuth(Auth):
         logout_page: str | Response | None = None,
         secure_session: bool = False,
         backend: Backend | None = None,
-        session_max_age: Duration | None = None,
-        session_lifetime: Duration | None = None,
+        session_idle_timeout: Duration | None = None,
+        session_absolute_timeout: Duration | None = None,
     ):
         """Secure a Dash app through OpenID Connect.
 
@@ -109,11 +109,11 @@ class OIDCAuth(Auth):
         backend : Backend, optional
             Framework adapter to use, by default None (detected from the
             server type).
-        session_max_age : int, float or datetime.timedelta, optional
+        session_idle_timeout : int, float or datetime.timedelta, optional
             Idle timeout (seconds or a ``timedelta``): the login expires
             this long after the user's last request, by default None (the framework default).
             Ends the local session only, not the session at the IdP.
-        session_lifetime : int, float or datetime.timedelta, optional
+        session_absolute_timeout : int, float or datetime.timedelta, optional
             Absolute lifetime of a login session (seconds or a
             ``timedelta``), by default None (no expiry).
             When set, a session whose login is older than this is rejected on
@@ -131,7 +131,7 @@ class OIDCAuth(Auth):
             app,
             public_routes=public_routes,
             backend=backend,
-            session_lifetime=session_lifetime,
+            session_absolute_timeout=session_absolute_timeout,
         )
 
         if isinstance(force_https_callback, str):
@@ -161,7 +161,7 @@ class OIDCAuth(Auth):
             ]
         ).bind("")
 
-        max_age = as_timedelta(session_max_age, "session_max_age")
+        max_age = as_timedelta(session_idle_timeout, "session_idle_timeout")
         self.backend.setup_session(
             app.server,
             secret_key,

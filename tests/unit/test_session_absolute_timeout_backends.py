@@ -1,6 +1,6 @@
 """Session-lifetime enforcement through each real backend's session I/O.
 
-``test_session_lifetime.py`` covers the pure decision with a fake backend; these
+``test_session_absolute_timeout.py`` covers the pure decision with a fake backend; these
 drive the same decision through the Flask, Quart and FastAPI session read/write
 paths, so a backend whose session cannot be read or cleared from the auth hook
 is caught.
@@ -27,10 +27,10 @@ def _app(backend, age_seconds):
     whose login is ``age_seconds`` old."""
     pytest.importorskip("flask" if backend == "flask" else backend)
     kwargs = {} if backend == "flask" else {"backend": backend}
-    app = Dash(f"session_lifetime_{backend}", **kwargs)
+    app = Dash(f"session_absolute_timeout_{backend}", **kwargs)
     app.layout = html.Div("hi")
     oidc = OIDCAuth(
-        app, secret_key="Test", public_routes=[SEED], session_lifetime=ONE_HOUR
+        app, secret_key="Test", public_routes=[SEED], session_absolute_timeout=ONE_HOUR
     )
     oidc.register_provider(
         "idp",
@@ -107,15 +107,15 @@ def test_expired_session_is_redirected_to_login(backend):
 
 
 def test_lifetime_without_a_session_does_not_crash_fastapi():
-    """Regression: with ``session_lifetime`` set but no ``secret_key`` (so no
+    """Regression: with ``session_absolute_timeout`` set but no ``secret_key`` (so no
     SessionMiddleware), reading the session to check expiry raised
     ``RuntimeError`` and every request returned a 500."""
     pytest.importorskip("fastapi")
     from starlette.testclient import TestClient
 
-    app = Dash("session_lifetime_no_session", backend="fastapi")
+    app = Dash("session_absolute_timeout_no_session", backend="fastapi")
     app.layout = html.Div("hi")
-    BasicAuth(app, {"alice": "secret"}, session_lifetime=ONE_HOUR)
+    BasicAuth(app, {"alice": "secret"}, session_absolute_timeout=ONE_HOUR)
 
     client = TestClient(app.server)
     assert client.get("/", auth=("alice", "secret")).status_code == 200

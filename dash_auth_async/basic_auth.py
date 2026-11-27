@@ -27,7 +27,7 @@ class BasicAuth(Auth):
         user_groups: UserGroups | Callable[[str], UserGroups] | None = None,
         secret_key: str | None = None,
         backend: Backend | None = None,
-        session_lifetime: Duration | None = None,
+        session_absolute_timeout: Duration | None = None,
     ):
         """Add basic authentication to Dash.
 
@@ -56,7 +56,7 @@ class BasicAuth(Auth):
             that key in your code.
         :param backend: framework adapter to use; ``None`` (default) detects
             it from the server type.
-        :param session_lifetime: absolute session lifetime, in seconds or as a
+        :param session_absolute_timeout: absolute session lifetime, in seconds or as a
             ``timedelta``; once elapsed the
             user must re-authenticate. ``None`` (default) means no expiry. Note
             that Basic auth re-checks the ``Authorization`` header the browser
@@ -97,7 +97,7 @@ class BasicAuth(Auth):
             app,
             public_routes=public_routes,
             backend=backend,
-            session_lifetime=session_lifetime,
+            session_absolute_timeout=session_absolute_timeout,
         )
 
         # After super().__init__: self.backend now exists, and the auth
