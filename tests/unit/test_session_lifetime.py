@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 from dash import Dash
 
-from dash_auth_async.auth import Auth
+from dash_auth_async.auth import Auth, as_timedelta
 from dash_auth_async.backends import Backend
 from dash_auth_async.oidc_auth import OIDCAuth
 
@@ -226,3 +226,29 @@ def test_login_is_stamped_even_if_after_logged_in_skips_super(is_async, monkeypa
     else:
         auth.callback("idp")
     assert abs(seen["user"]["_auth_time"] - time.time()) < 60
+
+
+# --- Durations accept seconds or a timedelta ---
+
+
+@pytest.mark.parametrize("value", [3600, 3600.0, ONE_HOUR])
+def test_as_timedelta_accepts_seconds_and_timedelta(value):
+    assert as_timedelta(value, "x") == ONE_HOUR
+
+
+@pytest.mark.parametrize("value", [0, -5, timedelta(0)])
+def test_as_timedelta_rejects_non_positive(value):
+    with pytest.raises(ValueError, match="x must be positive"):
+        as_timedelta(value, "x")
+
+
+def test_session_lifetime_accepts_seconds():
+    auth = SessionAuth(Dash(__name__), session_lifetime=3600)
+    assert auth._session_lifetime == ONE_HOUR
+
+
+@pytest.mark.parametrize("value", [1800, timedelta(minutes=30)])
+def test_oidc_session_max_age_accepts_seconds_and_timedelta(value):
+    app = Dash(__name__)
+    OIDCAuth(app, secret_key="Test!", session_max_age=value)
+    assert app.server.config["PERMANENT_SESSION_LIFETIME"] == timedelta(minutes=30)

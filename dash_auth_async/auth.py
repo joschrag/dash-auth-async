@@ -31,6 +31,26 @@ from .public_routes import (
 )
 from .websocket_auth import enable_ws_auth
 
+Duration = int | float | timedelta
+
+
+def as_timedelta(value: Duration | None, name: str) -> timedelta | None:
+    """Normalise a duration given as seconds or a ``timedelta``.
+
+    Returns:
+        The duration as a ``timedelta``, or ``None`` when unset.
+
+    Raises:
+        ValueError: if the duration is not positive (every session would be
+            born expired, looping users through login).
+    """
+    if value is None:
+        return None
+    delta = value if isinstance(value, timedelta) else timedelta(seconds=value)
+    if delta <= timedelta(0):
+        raise ValueError(f"{name} must be positive, got {value!r}")
+    return delta
+
 
 class Auth(ABC):
     """Base class holding the framework-agnostic auth decision logic."""
@@ -40,7 +60,7 @@ class Auth(ABC):
         app: Dash,
         public_routes: list | None = None,
         backend: Backend | None = None,
-        session_lifetime: timedelta | None = None,
+        session_lifetime: Duration | None = None,
         **obsolete,
     ):
         """Auth base class for authentication in Dash.
@@ -51,7 +71,8 @@ class Auth(ABC):
         :param backend: framework adapter to use. ``None`` (default) detects it
             from the server type; pass a custom ``Backend`` for a server that
             is not Flask, Quart or FastAPI.
-        :param session_lifetime: absolute lifetime of a login session. When set,
+        :param session_lifetime: absolute lifetime of a login session, in
+            seconds or as a ``timedelta``. When set,
             a session whose login is older than this is rejected on every
             request and the user must re-authenticate. ``None`` (default) means
             no expiry. Requires a configured session (``secret_key``). The
@@ -66,7 +87,7 @@ class Auth(ABC):
             raise TypeError(f"Auth got unexpected keyword arguments: {list(obsolete)}")
 
         self.app = app
-        self._session_lifetime = session_lifetime
+        self._session_lifetime = as_timedelta(session_lifetime, "session_lifetime")
         self.backend = backend if backend is not None else detect_backend(app.server)
         register_backend(app.server, self.backend)
         set_active_backend(self.backend)

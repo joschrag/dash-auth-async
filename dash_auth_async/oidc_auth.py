@@ -2,9 +2,9 @@
 
 import inspect
 import logging
+import math
 import os
 import re
-from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -14,7 +14,7 @@ from authlib.integrations.flask_client import OAuth
 from flask import Response
 from werkzeug.routing import Map, Rule
 
-from dash_auth_async.auth import Auth
+from dash_auth_async.auth import Auth, Duration, as_timedelta
 
 from .backends import Backend, detect_backend
 from .stream_revocation import (
@@ -50,8 +50,8 @@ class OIDCAuth(Auth):
         logout_page: str | Response | None = None,
         secure_session: bool = False,
         backend: Backend | None = None,
-        session_max_age: int | None = None,
-        session_lifetime: timedelta | None = None,
+        session_max_age: Duration | None = None,
+        session_lifetime: Duration | None = None,
     ):
         """Secure a Dash app through OpenID Connect.
 
@@ -109,12 +109,13 @@ class OIDCAuth(Auth):
         backend : Backend, optional
             Framework adapter to use, by default None (detected from the
             server type).
-        session_max_age : int, optional
-            Idle timeout in seconds: the login expires this long after the
-            user's last request, by default None (the framework default).
+        session_max_age : int, float or datetime.timedelta, optional
+            Idle timeout (seconds or a ``timedelta``): the login expires
+            this long after the user's last request, by default None (the framework default).
             Ends the local session only, not the session at the IdP.
-        session_lifetime : datetime.timedelta, optional
-            Absolute lifetime of a login session, by default None (no expiry).
+        session_lifetime : int, float or datetime.timedelta, optional
+            Absolute lifetime of a login session (seconds or a
+            ``timedelta``), by default None (no expiry).
             When set, a session whose login is older than this is rejected on
             every request (and over WebSocket) and the user is redirected to
             re-authenticate. The login time is stamped on the IdP ``user``
@@ -160,8 +161,12 @@ class OIDCAuth(Auth):
             ]
         ).bind("")
 
+        max_age = as_timedelta(session_max_age, "session_max_age")
         self.backend.setup_session(
-            app.server, secret_key, secure_session, max_age=session_max_age
+            app.server,
+            secret_key,
+            secure_session,
+            max_age=None if max_age is None else math.ceil(max_age.total_seconds()),
         )
 
         if not self.backend.session_configured(app.server):

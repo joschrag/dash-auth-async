@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 - `current_user()` returns the logged-in user, or `None`. Unlike reading `session["user"]`, it also works in WebSocket and streaming callbacks, where no session is readable
-- `OIDCAuth(session_max_age=...)`: an idle timeout in seconds that ends the login after that long without a request. It behaves the same on Flask, Quart and FastAPI
-- `session_lifetime` parameter on `BasicAuth` and `OIDCAuth` (a `datetime.timedelta`): an absolute cap on a login session, measured from login and enforced on every HTTP request and WebSocket callback on all three backends. A session without a login timestamp (written before the setting was enabled) is treated as expired and re-challenged once. See "Session timeout" in `docs/oidc.md`
+- `OIDCAuth(session_max_age=...)`: an idle timeout (seconds or a `datetime.timedelta`) that ends the login after that long without a request. It behaves the same on Flask, Quart and FastAPI
+- `session_lifetime` parameter on `BasicAuth` and `OIDCAuth` (seconds or a `datetime.timedelta`): an absolute cap on a login session, measured from login and enforced on every HTTP request and WebSocket callback on all three backends. A session without a login timestamp (written before the setting was enabled) is treated as expired and re-challenged once. See "Session timeout" in `docs/oidc.md`
 
 ## [2.0.0] - 2026-11-22
 

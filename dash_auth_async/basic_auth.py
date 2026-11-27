@@ -5,12 +5,11 @@ import binascii
 import hmac
 import logging
 from collections.abc import Callable
-from datetime import timedelta
 from typing import cast
 
 from dash import Dash
 
-from .auth import Auth
+from .auth import Auth, Duration
 from .backends import Backend
 
 UserGroups = dict[str, list[str]]
@@ -28,7 +27,7 @@ class BasicAuth(Auth):
         user_groups: UserGroups | Callable[[str], UserGroups] | None = None,
         secret_key: str | None = None,
         backend: Backend | None = None,
-        session_lifetime: timedelta | None = None,
+        session_lifetime: Duration | None = None,
     ):
         """Add basic authentication to Dash.
 
@@ -57,7 +56,8 @@ class BasicAuth(Auth):
             that key in your code.
         :param backend: framework adapter to use; ``None`` (default) detects
             it from the server type.
-        :param session_lifetime: absolute session lifetime; once elapsed the
+        :param session_lifetime: absolute session lifetime, in seconds or as a
+            ``timedelta``; once elapsed the
             user must re-authenticate. ``None`` (default) means no expiry. Note
             that Basic auth re-checks the ``Authorization`` header the browser
             re-sends on every request, so the session is continually renewed and

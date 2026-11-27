@@ -36,7 +36,7 @@ Once this is done, connecting to your app will automatically redirect to the IDP
 
 ## Session timeout
 
-Pass `session_max_age` (seconds) to log users out after a period of inactivity:
+Pass `session_max_age` (seconds or a `datetime.timedelta`) to log users out after a period of inactivity:
 
 ```python
 auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_max_age=30 * 60)
@@ -58,7 +58,7 @@ from datetime import timedelta
 auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_lifetime=timedelta(hours=8))
 ```
 
-The two combine: `session_max_age` catches abandoned tabs, `session_lifetime` limits how
+Both accept seconds or a `timedelta`, and must be positive. The two combine: `session_max_age` catches abandoned tabs, `session_lifetime` limits how
 long a stolen cookie stays useful. Sessions that predate `session_lifetime` carry no
 login time and are re-challenged once. The login time is stamped on the IdP `user` dict
 before `after_logged_in` runs; an override that stores a *different* dict as
