@@ -154,6 +154,9 @@ class _RecordingAuth:
         self.calls.append((payload, user))
         return True
 
+    def _is_expired(self, user) -> bool:
+        return False
+
 
 # --------------------------------------------------------------------------- #
 # Connection registry: the websocket_connect hook tracks sockets so a later

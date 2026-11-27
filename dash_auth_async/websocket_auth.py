@@ -243,7 +243,9 @@ def _authorize_ws_message(ws: Any, message: dict) -> bool | tuple[int, str]:
         # is submitted to the executor, so the context-copying executor always
         # snapshots the user set here -- a stale value from a prior message can
         # never reach a worker. ``set`` (never ``reset``) is therefore safe.
-        _WS_AUTH_USER.set(user)
+        # An expired user may still run public callbacks but, as on HTTP
+        # (where ``_authorize`` pops it), must not be visible inside them.
+        _WS_AUTH_USER.set(None if auth._is_expired(user) else user)
         return True
     return (4401, "Unauthorized")
 

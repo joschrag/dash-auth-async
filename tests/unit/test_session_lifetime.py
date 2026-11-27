@@ -151,3 +151,38 @@ def test_after_logged_in_stamps_auth_time_only_with_a_lifetime(lifetime):
     auth.after_logged_in(user, "oidc", {"userinfo": user})
 
     assert ("_auth_time" in auth.backend.session["user"]) is (lifetime is not None)
+
+
+def test_ws_public_callback_does_not_expose_an_expired_user(monkeypatch):
+    """A public callback over WS may run for an expired session, but must not
+    see that session's user (HTTP pops it first; WS must match).
+
+    Regression: the WS hook stashed the handshake user into ``_WS_AUTH_USER``
+    whenever the callback was allowed, so ``check_groups`` inside a public
+    callback still honoured an expired login.
+    """
+    from dash_auth_async.public_routes import PUBLIC_CALLBACKS
+    from dash_auth_async.websocket_auth import (
+        _AUTH_BY_SERVER,
+        _WS_AUTH_USER,
+        _authorize_ws_message,
+    )
+
+    app = Dash(__name__)
+    auth = SessionAuth(app, session_lifetime=ONE_HOUR)
+    app.server.config[PUBLIC_CALLBACKS] = ["pub.children"]
+    expired = {"email": "a@b.com", "groups": ["admin"], "_auth_time": 0.0}
+    monkeypatch.setattr(
+        "dash_auth_async.websocket_auth.get_active_backend",
+        lambda: SimpleNamespace(ws_identity=lambda _ws: (app.server, expired)),
+    )
+    monkeypatch.setitem(_AUTH_BY_SERVER, app.server, auth)
+    monkeypatch.setattr(app, "_setup_server", lambda: None)
+
+    token = _WS_AUTH_USER.set(None)
+    try:
+        payload = {"output": "pub.children", "inputs": []}
+        assert _authorize_ws_message(None, {"payload": payload}) is True
+        assert _WS_AUTH_USER.get() is None
+    finally:
+        _WS_AUTH_USER.reset(token)
