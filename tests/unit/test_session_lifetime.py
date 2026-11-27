@@ -186,3 +186,43 @@ def test_ws_public_callback_does_not_expose_an_expired_user(monkeypatch):
         assert _WS_AUTH_USER.get() is None
     finally:
         _WS_AUTH_USER.reset(token)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_login_is_stamped_even_if_after_logged_in_skips_super(is_async, monkeypatch):
+    """An ``after_logged_in`` override that never calls ``super()`` must still
+    leave a login time on the user, or every session is born expired (and an
+    SSO IdP bounces the browser in a redirect loop).
+    """
+    import asyncio
+
+    seen = {}
+
+    class NoSuperOIDC(OIDCAuth):
+        def after_logged_in(self, user, idp, token):
+            seen["user"] = user
+            return "ok"
+
+    def _token(*_a, **_kw):
+        # A forged far-future claim must not survive: the stamp is ours.
+        return {"userinfo": {"email": "a@b.com", "_auth_time": 9e18}}
+
+    async def _atoken(*_a, **_kw):
+        return _token()
+
+    backend = FakeBackend()
+    monkeypatch.setattr(
+        backend, "oauth_authorize_access_token", _atoken if is_async else _token
+    )
+    monkeypatch.setattr(backend, "coerce_response", lambda rv: rv)
+    auth = object.__new__(NoSuperOIDC)
+    auth.backend = backend
+    auth._session_lifetime = ONE_HOUR
+    auth.oauth = SimpleNamespace(_registry={"idp": None})
+    auth.get_oauth_client = lambda idp: None
+    auth.get_oauth_kwargs = lambda idp: {}
+    if is_async:
+        asyncio.run(auth._callback_async("idp"))
+    else:
+        auth.callback("idp")
+    assert abs(seen["user"]["_auth_time"] - time.time()) < 60

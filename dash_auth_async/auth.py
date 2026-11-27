@@ -199,13 +199,15 @@ class Auth(ABC):
 
         return user is not None and not self._is_expired(user)
 
-    def _stamp_login_time(self, user: dict) -> None:
+    def _stamp_login_time(self, user: dict | None) -> None:
         """Record the login time on ``user`` for the ``session_lifetime`` check.
 
         Only when a lifetime is set: an unconditional key would change the
         ``session["user"]`` apps read (and diverge from upstream dash-auth).
         """
-        if self._session_lifetime is not None:
+        # Always overwrites, so an IdP claim named ``_auth_time`` can't pin a
+        # session's age.
+        if user and self._session_lifetime is not None:
             user["_auth_time"] = time.time()
 
     def _is_expired(self, user: dict | None) -> bool:

@@ -60,8 +60,9 @@ auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_lifetime=timedelta(
 
 The two combine: `session_max_age` catches abandoned tabs, `session_lifetime` limits how
 long a stolen cookie stays useful. Sessions that predate `session_lifetime` carry no
-login time and are re-challenged once. A custom `after_logged_in` must call
-`super().after_logged_in(...)`, which stamps the login time. `BasicAuth` accepts
+login time and are re-challenged once. The login time is stamped on the IdP `user` dict
+before `after_logged_in` runs; an override that stores a *different* dict as
+`session["user"]` must copy its `_auth_time` key. `BasicAuth` accepts
 `session_lifetime` too, but the browser re-sends the credentials on every request and so
 renews the session each time — there it only bounds how long an open WebSocket keeps
 working without a fresh HTTP request.

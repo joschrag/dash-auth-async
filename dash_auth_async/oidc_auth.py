@@ -117,9 +117,9 @@ class OIDCAuth(Auth):
             Absolute lifetime of a login session, by default None (no expiry).
             When set, a session whose login is older than this is rejected on
             every request (and over WebSocket) and the user is redirected to
-            re-authenticate. A custom ``after_logged_in`` must call
-            ``super().after_logged_in`` (which stamps the login time), or the
-            session counts as expired immediately.
+            re-authenticate. The login time is stamped on the IdP ``user``
+            dict before ``after_logged_in`` runs; an override that stores a
+            *different* dict as ``session["user"]`` must copy ``_auth_time``.
 
         Raises:
             RuntimeError: if ``app.server.secret_key`` is not defined.
@@ -409,7 +409,9 @@ class OIDCAuth(Auth):
             token = self._exchange_token(idp)
         except OAuthError as err:
             return _oauth_error(err)
-        return self.after_logged_in(token.get("userinfo"), idp, token)
+        user = token.get("userinfo")
+        self._stamp_login_time(user)
+        return self.after_logged_in(user, idp, token)
 
     async def _callback_async(self, idp: str):
         """Async OIDC callback view shared by the Quart and FastAPI paths.
@@ -426,9 +428,9 @@ class OIDCAuth(Auth):
             token = await self._exchange_token(idp)
         except OAuthError as err:
             return self.backend.coerce_response(_oauth_error(err))
-        return self.backend.coerce_response(
-            self.after_logged_in(token.get("userinfo"), idp, token)
-        )
+        user = token.get("userinfo")
+        self._stamp_login_time(user)
+        return self.backend.coerce_response(self.after_logged_in(user, idp, token))
 
     def _exchange_token(self, idp: str):
         """Token exchange shared by the sync and async callback views.
@@ -462,7 +464,8 @@ class OIDCAuth(Auth):
             A redirect response to the app's base URL.
         """
         if user:
-            self._stamp_login_time(user)
+            if "_auth_time" not in user:  # already stamped by callback()
+                self._stamp_login_time(user)
             self.session["user"] = user
             self.session["idp"] = idp
             ensure_session_id(self.session)
