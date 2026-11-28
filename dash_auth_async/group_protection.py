@@ -39,8 +39,14 @@ CheckType = Literal["one_of", "all_of", "none_of"]
 _PROCEED = object()
 
 
-def _current_user() -> dict | None:
-    """Resolve the authenticated user for the current dispatch.
+def current_user() -> dict | None:
+    """Return the logged-in user for the current callback or request.
+
+    Use this inside callbacks instead of reading ``session["user"]``: it also
+    works for WebSocket callbacks and streams, where no session is readable.
+    The user is ``{"email": ..., "groups": [...]}`` for ``BasicAuth`` and the
+    IdP's userinfo for ``OIDCAuth``; it needs a ``secret_key`` so the session
+    can hold it.
 
     Single source of truth for "who is calling": under an HTTP request context
     this is the framework session user; on the WebSocket worker path (no
@@ -78,7 +84,7 @@ def list_groups(
     Returns:
         None if the user is not authenticated, otherwise the list of groups.
     """
-    user = _current_user()
+    user = current_user()
     if user is None:
         return None
 
@@ -280,14 +286,14 @@ def _prevent_unauthenticated(func_name: str) -> None:
 def _prevent_unauthorised(func_name: str) -> None:
     """Default ``missing_permissions_output``: log and stop the callback.
 
-    Resolves the caller via ``_current_user`` rather than touching
+    Resolves the caller via ``current_user`` rather than touching
     ``backend.session`` directly, so it stays graceful on the WebSocket worker
     path (no request context) instead of raising ``RuntimeError``.
 
     Raises:
         PreventUpdate: always, to stop the callback from running.
     """
-    user = _current_user() or {}
+    user = current_user() or {}
     logging.info(
         "%s tried to run %s but did not have the right permissions.",
         user.get("email", "<unknown user>"),
@@ -431,7 +437,7 @@ def _capture_user(_ctx) -> dict | None:
         Apps without an ``Auth`` land here too: the hook is process-global.
     """
     try:
-        return _current_user()
+        return current_user()
     except Exception:  # pylint: disable=broad-exception-caught
         logger.debug("Could not resolve the caller for a callback.", exc_info=True)
         return None
@@ -467,7 +473,7 @@ def _adopt_dispatch_user() -> str | None:
 
     Dash runs ``custom_data`` hooks while it still has the request (or WS)
     context and restores ``dash.ctx`` around every stream step. Setting the
-    captured user as the off-request user lets ``_current_user()`` see it
+    captured user as the off-request user lets ``current_user()`` see it
     wherever the stream is consumed. Outside a Dash dispatch (no ctx, or the
     hook did not run) this changes nothing.
 
@@ -550,7 +556,7 @@ def dispatch_gate_response(app, body: dict | None) -> Any:
     """Run a dispatch-gated callback's group gate for an authorised request.
 
     Called from ``Auth._authorize`` under the request context, where
-    ``_current_user()`` can read the session -- unlike a background job process.
+    ``current_user()`` can read the session -- unlike a background job process.
 
     Returns:
         None to let the request proceed (start or poll the job), ``("", 204)``

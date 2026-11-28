@@ -86,7 +86,7 @@ def test_gp008b_async_protected_emits_unauthenticated_output_without_session_use
     """An async target with no session user gets the unauthenticated output.
 
     The third gate branch (alongside authorized and missing-permissions): when
-    ``_current_user`` resolves to ``None`` the wrapper must short-circuit to
+    ``current_user`` resolves to ``None`` the wrapper must short-circuit to
     ``unauthenticated_output`` and never await the inner coroutine -- while still
     staying a coroutine function so Dash keeps it on the async dispatch path.
     """
@@ -312,7 +312,7 @@ def test_gp018_capture_user_fails_closed_and_logs(monkeypatch, caplog):
     def boom():
         raise RuntimeError("no session")
 
-    monkeypatch.setattr(group_protection, "_current_user", boom)
+    monkeypatch.setattr(group_protection, "current_user", boom)
     with caplog.at_level("DEBUG", logger=group_protection.__name__):
         assert group_protection._capture_user(None) is None
     assert "Could not resolve the caller" in caplog.text

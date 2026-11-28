@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-11-28
+
+### Added
+- `current_user()` returns the logged-in user, or `None`. Unlike reading `session["user"]`, it also works in WebSocket and streaming callbacks, where no session is readable
+- `OIDCAuth(session_idle_timeout=...)`: an idle timeout (seconds or a `datetime.timedelta`) that ends the login after that long without a request. It behaves the same on Flask, Quart and FastAPI
+- `session_absolute_timeout` parameter on `BasicAuth` and `OIDCAuth` (seconds or a `datetime.timedelta`): an absolute cap on a login session, measured from login and enforced on every HTTP request and WebSocket callback on all three backends. A session without a login timestamp (written before the setting was enabled) is treated as expired and re-challenged once. See "Session timeout" in `docs/oidc.md`
+- Logged-out screen for `OIDCAuth` with a session timeout: an open page navigates to the logout route when its session ends (at the deadline, on the next callback, or on a refused WebSocket callback) instead of leaving callbacks failing. A JS-readable `dash_auth_deadline` cookie carries the deadline. Works on Flask, Quart and FastAPI
+
+### Changed
+- With `session_idle_timeout` or `session_absolute_timeout` set, `OIDCAuth` answers denied callback requests with a plain `401` instead of the login redirect. Page requests still redirect
+
 ## [2.0.0] - 2026-11-22
 
 ### Changed

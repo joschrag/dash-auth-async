@@ -34,6 +34,145 @@ auth.register_provider(
 
 Once this is done, connecting to your app will automatically redirect to the IDP login page.
 
+## Session timeout
+
+Pass `session_idle_timeout` (seconds or a `datetime.timedelta`) to log users out after a period of inactivity:
+
+```python
+auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_idle_timeout=30 * 60)
+```
+
+The timeout restarts with every HTTP request, on Flask, Quart and FastAPI alike. It ends
+only the app's session: the user is still logged in at the IdP, so the next visit
+may sign them straight back in. Already-open WebSocket connections are not closed
+when the session expires. On FastAPI, if you installed your own `SessionMiddleware`,
+set `max_age` on it instead (`session_idle_timeout` is then ignored with a warning).
+
+> **⚠️ "Idle" means no HTTP requests, not no user activity.** The timeout is measured
+> from the last request that reached the server, so anything the page does by itself
+> counts as activity:
+>
+> - **`dcc.Interval` shorter than the timeout:** every tick fires a callback request
+>   and restarts the timer, so an abandoned tab with a 10 s interval **never** times out.
+> - **`dcc.Interval` longer than the timeout:** the session expires between ticks, and
+>   the page switches to the logged-out screen (see below) at that moment.
+> - **WebSocket callbacks** (`websocket=True`) don't restart the timer, because no cookie
+>   is written over a WebSocket. A user who only triggers WebSocket callbacks times out
+>   while active.
+>
+> To log out on real inactivity (no mouse or keyboard input), track it in the browser,
+> e.g. a clientside callback that redirects to the logout route, and pause intervals
+> while the user is idle. Set `session_absolute_timeout` as a hard upper bound either way.
+
+Pass `session_absolute_timeout` to also cap the total length of a login, however active the
+user is: once that much time has passed since login, the session is rejected on every
+request (and on WebSocket callbacks) and the user is sent back to the IDP.
+
+```python
+from datetime import timedelta
+
+auth = OIDCAuth(app, secret_key="aStaticSecretKey!", session_absolute_timeout=timedelta(hours=8))
+```
+
+Both accept seconds or a `timedelta`, and must be positive. The two combine: `session_idle_timeout` ends sessions that stop sending requests,
+`session_absolute_timeout` limits how long a stolen cookie stays useful. Sessions that predate `session_absolute_timeout` carry no
+login time and are re-challenged once. The login time is stamped on the IdP `user` dict
+before `after_logged_in` runs; an override that stores a *different* dict as
+`session["user"]` must copy its `_auth_time` key. `BasicAuth` accepts
+`session_absolute_timeout` too, but the browser re-sends the credentials on every request and so
+renews the session each time — there it only bounds how long an open WebSocket keeps
+working without a fresh HTTP request.
+
+### When the session ends
+
+With either timeout set, an open page doesn't keep failing callbacks after its session
+ends: it navigates to the logout route (`/oidc/logout`, the page rendered by
+`logout_page`; see [Custom logout page](#custom-logout-page)). Behind a proxy that
+strips a path prefix (`requests_pathname_prefix="/app/"`), it navigates to
+`/app/oidc/logout`. This happens:
+
+- **at the deadline**, even if the page sends no requests. Every response for a
+  logged-in user sets a `dash_auth_deadline` cookie holding the server time and the
+  session deadline (the earlier of the two timeouts); a script added to the page arms a
+  timer to it. Activity in another tab extends the shared deadline, and the timer
+  re-reads the cookie before acting.
+- **on the next callback** when the session ended early (logout in another tab, a
+  server-side reset). Denied callback requests get a plain `401` instead of the login
+  redirect, and that response deletes the cookie.
+- **on a refused WebSocket callback** (close code `4401`).
+
+The cookie holds only the two timestamps, so it is readable by JavaScript by design.
+The script is added through Dash's inline scripts, so it is covered by
+`app.csp_hashes()` if you use a Content Security Policy. Without a timeout none of this
+is installed and denied callbacks keep the login redirect.
+
+## Custom logout page
+
+Visiting the logout route clears the session and shows a page. By default that is a
+"Logged out successfully" message with a link back to the app. There are three ways to
+change it, from simplest to most flexible.
+
+**1. Your own HTML** with `logout_page`:
+
+```python
+auth = OIDCAuth(
+    app,
+    secret_key="aStaticSecretKey!",
+    logout_page="""
+        <h1>You are signed out</h1>
+        <a href="/">Sign in again</a>
+    """,
+)
+```
+
+**2. A full response** with `logout_page`, to set the status, headers or cookies. Use
+your backend's own response class: `flask.Response`, `quart.Response`, or a Starlette
+response such as `HTMLResponse` on FastAPI.
+
+```python
+from flask import Response
+
+auth = OIDCAuth(
+    app,
+    secret_key="aStaticSecretKey!",
+    logout_page=Response(
+        "<h1>You are signed out</h1>",
+        mimetype="text/html",
+        headers={"Clear-Site-Data": '"cache"'},
+    ),
+)
+```
+
+`logout_page` is a single value served for every logout. For a page that depends on the
+request or the user, use option 3.
+
+**3. Override `logout()`** in a subclass. Call `super().logout()` first: it clears the
+session and closes the user's open WebSocket and streaming callbacks. Read anything you
+need from the session *before* that call.
+
+```python
+from flask import redirect
+
+class MyOIDCAuth(OIDCAuth):
+    def logout(self):
+        super().logout()
+        return redirect("https://example.com/goodbye")
+```
+
+On Quart and FastAPI, `logout()` stays a plain `def`; return a string or your backend's
+response class.
+
+**Moving the route.** `logout_route` (default `/oidc/logout`) sets where the logout
+page lives. Point your logout links at it. The [session timeout](#session-timeout)
+screen follows it automatically.
+
+```python
+auth = OIDCAuth(app, secret_key="aStaticSecretKey!", logout_route="/signed-out")
+```
+
+Like the other OIDC routes, `logout_route` lives at the server root, not under
+`url_base_pathname`.
+
 ## Running behind a reverse proxy
 
 > **Behavior change.** Earlier versions rewrote the OIDC callback host from the

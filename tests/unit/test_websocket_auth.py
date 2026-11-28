@@ -8,11 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from dash.exceptions import PreventUpdate
 
-from dash_auth_async import check_groups
-from dash_auth_async.group_protection import (
-    _current_user,
-    _prevent_unauthorised,
-)
+from dash_auth_async import check_groups, current_user
+from dash_auth_async.group_protection import _prevent_unauthorised
 from dash_auth_async.websocket_auth import _WS_AUTH_USER, _ContextCopyingExecutor
 
 pytestmark = pytest.mark.usefixtures("reset_active_backend")
@@ -40,11 +37,11 @@ def test_check_groups_none_when_no_context_and_no_ws_user():
 
 def test_current_user_reads_ws_contextvar_without_request_context():
     """Off-request, the caller is resolved from the WS contextvar, not session."""
-    assert _current_user() is None
+    assert current_user() is None
     user = {"email": "a.b@mail.com", "groups": ["viewer"]}
     token = _WS_AUTH_USER.set(user)
     try:
-        assert _current_user() == user
+        assert current_user() == user
     finally:
         _WS_AUTH_USER.reset(token)
 
@@ -156,6 +153,9 @@ class _RecordingAuth:
     def authorize_ws(self, payload, user) -> bool:
         self.calls.append((payload, user))
         return True
+
+    def _is_expired(self, user) -> bool:
+        return False
 
 
 # --------------------------------------------------------------------------- #

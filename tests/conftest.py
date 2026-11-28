@@ -95,6 +95,25 @@ def _stop_with_graceful_async(self: Any) -> Any:
 _runners.ThreadedRunner.stop = _stop_with_graceful_async  # type: ignore
 
 
+_original_start = _runners.ThreadedRunner.start
+
+
+def _start_without_stale_port(self: Any, app, start_timeout=3, **kwargs) -> Any:
+    """``ThreadedRunner.start`` that can't report ready for the wrong server.
+
+    The server thread picks the port, but Dash's readiness poll starts at once
+    and reads ``self.url`` -- still the default ``:8050`` until the thread has
+    set it. Any other app on 8050 then answers the poll, ``start`` returns
+    before our server listens, and the first browser request is refused. With
+    no port the URL is invalid, so the poll fails until the real one is set.
+    """
+    self.port = None
+    return _original_start(self, app, start_timeout=start_timeout, **kwargs)
+
+
+_runners.ThreadedRunner.start = _start_without_stale_port  # type: ignore
+
+
 def _kill_new_threads(self: Any) -> None:
     """``KillerThread.kill`` without its teardown race.
 

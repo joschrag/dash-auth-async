@@ -2,8 +2,10 @@
 
 import inspect
 import logging
+import math
 import os
 import re
+from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -13,9 +15,10 @@ from authlib.integrations.flask_client import OAuth
 from flask import Response
 from werkzeug.routing import Map, Rule
 
-from dash_auth_async.auth import Auth
+from dash_auth_async.auth import Auth, Duration, as_timedelta
 
 from .backends import Backend, detect_backend
+from .session_expiry import deadline_cookie_header, page_script
 from .stream_revocation import (
     SESSION_ID_KEY,
     ensure_session_id,
@@ -49,6 +52,8 @@ class OIDCAuth(Auth):
         logout_page: str | Response | None = None,
         secure_session: bool = False,
         backend: Backend | None = None,
+        session_idle_timeout: Duration | None = None,
+        session_absolute_timeout: Duration | None = None,
     ):
         """Secure a Dash app through OpenID Connect.
 
@@ -106,13 +111,30 @@ class OIDCAuth(Auth):
         backend : Backend, optional
             Framework adapter to use, by default None (detected from the
             server type).
+        session_idle_timeout : int, float or datetime.timedelta, optional
+            Idle timeout (seconds or a ``timedelta``): the login expires
+            this long after the user's last request, by default None (the framework default).
+            Ends the local session only, not the session at the IdP.
+        session_absolute_timeout : int, float or datetime.timedelta, optional
+            Absolute lifetime of a login session (seconds or a
+            ``timedelta``), by default None (no expiry).
+            When set, a session whose login is older than this is rejected on
+            every request (and over WebSocket) and the user is redirected to
+            re-authenticate. The login time is stamped on the IdP ``user``
+            dict before ``after_logged_in`` runs; an override that stores a
+            *different* dict as ``session["user"]`` must copy ``_auth_time``.
 
         Raises:
             RuntimeError: if ``app.server.secret_key`` is not defined.
             Exception: if the login or callback route lacks an ``<idp>``
                 placeholder.
         """
-        super().__init__(app, public_routes=public_routes, backend=backend)
+        super().__init__(
+            app,
+            public_routes=public_routes,
+            backend=backend,
+            session_absolute_timeout=session_absolute_timeout,
+        )
 
         if isinstance(force_https_callback, str):
             self.force_https_callback = force_https_callback in os.environ
@@ -141,7 +163,15 @@ class OIDCAuth(Auth):
             ]
         ).bind("")
 
-        self.backend.setup_session(app.server, secret_key, secure_session)
+        max_age = as_timedelta(session_idle_timeout, "session_idle_timeout")
+        # Pass max_age only when set: a custom Backend overriding the 2.0
+        # setup_session signature (no max_age) keeps working without a timeout.
+        extra = (
+            {} if max_age is None else {"max_age": math.ceil(max_age.total_seconds())}
+        )
+        applied = self.backend.setup_session(
+            app.server, secret_key, secure_session, **extra
+        )
 
         if not self.backend.session_configured(app.server):
             raise RuntimeError("""
@@ -160,6 +190,30 @@ class OIDCAuth(Auth):
                 """)
 
         self.oauth = self.backend.make_oauth(app.server)
+
+        # Expiry screen: tell the page its deadline and send it to the logout
+        # page when it passes (see session_expiry). Only with a timeout set.
+        # The applied value: a user-installed FastAPI SessionMiddleware ignores
+        # ours, and the page must not log out before the server does.
+        self._session_idle_timeout = (
+            None if applied is None else timedelta(seconds=applied)
+        )
+        self._secure_session = secure_session
+        self._expiry_screen = (
+            applied is not None or self._session_absolute_timeout is not None
+        )
+        if self._expiry_screen:
+            self.backend.register_response_cookie(app.server, self._deadline_cookie)
+            # The script runs in the browser, so it needs the browser-facing
+            # URL. Dash requires routes_pathname_prefix to end
+            # requests_pathname_prefix; the part before it is what a proxy
+            # strips (e.g. "/app"), and the OIDC routes sit right under it.
+            cfg = app.config
+            proxy_prefix = cfg.requests_pathname_prefix[
+                : -len(cfg.routes_pathname_prefix)
+            ]
+            # Per-app inline script; Dash includes it in its CSP hashes.
+            app._inline_scripts.append(page_script(proxy_prefix + logout_route))
 
         # Check that the login and callback rules have an <idp> placeholder
         if not re.findall(r"/<idp>(?=/|$)", login_route):
@@ -185,6 +239,29 @@ class OIDCAuth(Auth):
         self.backend.add_route(
             app.server, callback_route, callback_view, "oidc_callback", ["GET"]
         )
+
+    def _deadline_cookie(self, user: dict | None, cookies) -> str | None:
+        return deadline_cookie_header(
+            user,
+            cookies,
+            self._session_idle_timeout,
+            self._session_absolute_timeout,
+            secure=self._secure_session,
+        )
+
+    def _deny_callback(self):
+        """Reject a callback with a plain ``401``.
+
+        The expiry script reads the deadline cookie after each ``fetch``; a
+        login redirect would make ``fetch`` follow it to the IdP and fail
+        (CORS) first. Without a timeout, keep the inherited redirect.
+
+        Returns:
+            The rejection response.
+        """
+        if not self._expiry_screen:
+            return super()._deny_callback()
+        return "Login required", 401
 
     def register_provider(self, idp_name: str, **kwargs):
         """Register an OpenID Connect provider.
@@ -388,7 +465,9 @@ class OIDCAuth(Auth):
             token = self._exchange_token(idp)
         except OAuthError as err:
             return _oauth_error(err)
-        return self.after_logged_in(token.get("userinfo"), idp, token)
+        user = token.get("userinfo")
+        self._stamp_login_time(user)
+        return self.after_logged_in(user, idp, token)
 
     async def _callback_async(self, idp: str):
         """Async OIDC callback view shared by the Quart and FastAPI paths.
@@ -405,9 +484,9 @@ class OIDCAuth(Auth):
             token = await self._exchange_token(idp)
         except OAuthError as err:
             return self.backend.coerce_response(_oauth_error(err))
-        return self.backend.coerce_response(
-            self.after_logged_in(token.get("userinfo"), idp, token)
-        )
+        user = token.get("userinfo")
+        self._stamp_login_time(user)
+        return self.backend.coerce_response(self.after_logged_in(user, idp, token))
 
     def _exchange_token(self, idp: str):
         """Token exchange shared by the sync and async callback views.
@@ -441,6 +520,8 @@ class OIDCAuth(Auth):
             A redirect response to the app's base URL.
         """
         if user:
+            if "_auth_time" not in user:  # already stamped by callback()
+                self._stamp_login_time(user)
             self.session["user"] = user
             self.session["idp"] = idp
             ensure_session_id(self.session)

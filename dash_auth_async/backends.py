@@ -5,9 +5,11 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import warnings
 from abc import ABC, abstractmethod
-from collections.abc import Callable, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from contextvars import ContextVar
+from datetime import timedelta
 from typing import Any
 from weakref import WeakKeyDictionary
 
@@ -167,6 +169,22 @@ class Backend(ABC):
             or a response value to short-circuit it
         """
 
+    def register_response_cookie(  # noqa: PLR6301 — overridden per backend
+        self,
+        server,
+        make_cookie: Callable[[dict | None, Mapping[str, str]], str | None],
+    ) -> None:
+        """Add a cookie to every response, decided per response.
+
+        :param make_cookie: pure function of the session user (read after the
+            view ran, so a login or logout in this request is visible) and the
+            request cookies; returns a ``Set-Cookie`` value or None.
+
+        The default is a no-op, so a custom backend without it simply doesn't
+        get the session-expiry screen.
+        """
+        del server, make_cookie
+
     @abstractmethod
     def url_for(self, endpoint: str, **values) -> str:
         """Build a URL for the given endpoint on this backend."""
@@ -206,20 +224,52 @@ class Backend(ABC):
         """
         return result
 
-    def setup_session(  # noqa: PLR6301
-        self, server, secret_key: str | None, secure_session: bool = False
-    ) -> None:
+    def setup_session(
+        self,
+        server,
+        secret_key: str | None,
+        secure_session: bool = False,
+        max_age: int | None = None,
+    ) -> int | None:
         """Install session support on the server.
 
         Flask/Quart store a ``secret_key`` attribute and harden the session
         cookie via ``SESSION_COOKIE_*`` config. FastAPI overrides this to add
         ``SessionMiddleware`` (and wires ``secure_session`` to ``https_only``).
+
+        ``max_age`` (seconds) is an idle timeout: the session expires that long
+        after the user's last request. Flask/Quart check the cookie's signed
+        timestamp against ``PERMANENT_SESSION_LIFETIME`` on load, but only
+        re-sign a *permanent* session on every request — so logged-in sessions
+        are marked permanent to slide the timeout, matching Starlette.
+
+        Returns:
+            The idle timeout actually applied (``max_age``, or None if ignored).
         """
         if secret_key is not None:
             server.secret_key = secret_key
         if secure_session:
             server.config["SESSION_COOKIE_SECURE"] = True
             server.config["SESSION_COOKIE_HTTPONLY"] = True
+        if max_age is None:
+            return None
+        server.config["PERMANENT_SESSION_LIFETIME"] = timedelta(seconds=max_age)
+
+        def make_permanent() -> None:
+            # Only logged-in sessions: setting `permanent` writes a key, which
+            # would hand every anonymous visitor a cookie.
+            if self.session_get("user") is not None:
+                self.session.permanent = True  # ty: ignore[unresolved-attribute]
+
+        if self.is_async:
+
+            async def make_permanent_async() -> None:  # noqa: RUF029 — Quart hook must be a coroutine to skip its thread hop
+                make_permanent()
+
+            server.before_request(make_permanent_async)
+        else:
+            server.before_request(make_permanent)
+        return max_age
 
     def session_configured(self, server) -> bool:  # noqa: PLR6301
         """Whether the server can store a session.
@@ -361,6 +411,17 @@ class _ContextLocalBackend(Backend):
             The session proxy.
         """
         return self._fw.session
+
+    def register_response_cookie(self, server, make_cookie) -> None:
+        """Add ``make_cookie``'s cookie in an ``after_request`` hook."""
+        fw = self._fw
+
+        @server.after_request
+        def set_response_cookie(response):
+            cookie = make_cookie(fw.session.get("user"), fw.request.cookies)
+            if cookie is not None:
+                response.headers.add("Set-Cookie", cookie)
+            return response
 
     def has_request_context(self) -> bool:
         """Whether a request context is currently active.
@@ -660,9 +721,16 @@ class FastAPIBackend(Backend):
         )
 
     def setup_session(
-        self, server, secret_key: str | None, secure_session: bool = False
-    ) -> None:
+        self,
+        server,
+        secret_key: str | None,
+        secure_session: bool = False,
+        max_age: int | None = None,
+    ) -> int | None:
         """Install Starlette ``SessionMiddleware`` from ``secret_key``.
+
+        ``max_age`` maps to the middleware's ``max_age``, which already slides:
+        Starlette re-signs a non-empty session on every response.
 
         ``secure_session`` is wired to ``https_only`` so the parity with
         Flask/Quart's ``SESSION_COOKIE_SECURE`` is honored rather than
@@ -674,17 +742,32 @@ class FastAPIBackend(Backend):
         middleware reads ``request.session``, so one the user installed before
         ``Auth(...)`` (which would sit inside the auth middleware, leaving the
         session unreadable there) is hoisted to the front of the stack.
+
+        Returns:
+            The idle timeout actually applied (``max_age``, or None if ignored).
         """
         existing = self._session_middleware(server)
         if existing is not None:
+            if max_age is not None:
+                warnings.warn(
+                    "session_idle_timeout is ignored: a SessionMiddleware is already "
+                    "installed. Pass max_age to that middleware instead.",
+                    stacklevel=3,
+                )
             server.user_middleware.remove(existing)
             server.user_middleware.insert(0, existing)
-            return
+            return None
         if secret_key is None:
-            return
+            return None
+        # Starlette's max_age=None means "no expiry", not "default": omit it.
+        extra = {} if max_age is None else {"max_age": max_age}
         server.add_middleware(
-            SessionMiddleware, secret_key=secret_key, https_only=secure_session
+            SessionMiddleware,
+            secret_key=secret_key,
+            https_only=secure_session,
+            **extra,
         )
+        return max_age
 
     def session_configured(self, server) -> bool:
         """Whether a ``SessionMiddleware`` is installed on the server.
@@ -894,6 +977,40 @@ class FastAPIBackend(Backend):
                     _current_request_var.reset(token)
 
         server.add_middleware(_AuthMiddleware)
+
+    def register_response_cookie(self, server, make_cookie) -> None:  # noqa: PLR6301
+        """Add ``make_cookie``'s cookie from a pure-ASGI middleware.
+
+        It reads ``scope["session"]`` when the response starts, after the view
+        ran: ``SessionMiddleware`` stores the session on the shared ``scope``.
+        """
+
+        class _ResponseCookieMiddleware:
+            def __init__(self, app) -> None:
+                self.app = app
+
+            async def __call__(self, scope, receive, send) -> None:
+                if scope["type"] != "http":
+                    await self.app(scope, receive, send)
+                    return
+
+                async def send_with_cookie(message):
+                    if message["type"] == "http.response.start":
+                        user = (scope.get("session") or {}).get("user")
+                        cookies = StarletteRequest(scope).cookies
+                        cookie = make_cookie(user, cookies)
+                        if cookie is not None:
+                            message.setdefault("headers", []).append(
+                                (b"set-cookie", cookie.encode("latin-1"))
+                            )
+                    await send(message)
+
+                await self.app(scope, receive, send_with_cookie)
+
+        # Outermost (added after the auth middleware), so responses the auth
+        # middleware rejects pass through it too. Its position relative to
+        # SessionMiddleware doesn't matter: both share the scope's session dict.
+        server.add_middleware(_ResponseCookieMiddleware)
 
 
 # server -> the backend its ``Auth`` was constructed with. Helpers that only

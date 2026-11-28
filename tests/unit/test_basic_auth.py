@@ -6,6 +6,7 @@ flask.request, so no mocking is needed). C1 injects a recording backend via
 ``detect_backend`` to observe construction order.
 """
 
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -67,6 +68,39 @@ def test_valid_credentials_are_authorized():
     token = base64.b64encode(b"alice:secret").decode()
     with app.server.test_request_context(headers={"Authorization": f"Basic {token}"}):
         assert auth.is_authorized() is True
+
+
+@pytest.mark.parametrize("lifetime", [timedelta(hours=1), None])
+def test_auth_time_stamped_only_with_a_session_absolute_timeout(lifetime):
+    """A login stamps ``_auth_time`` for the lifetime check, but only when a
+    ``session_absolute_timeout`` is set: otherwise ``session["user"]`` stays exactly
+    what upstream dash-auth stores (the parity tests compare it).
+    """
+    import base64
+
+    app, auth = _basic_auth_app(session_absolute_timeout=lifetime)
+    token = base64.b64encode(b"alice:secret").decode()
+    with app.server.test_request_context(headers={"Authorization": f"Basic {token}"}):
+        assert auth.is_authorized() is True
+        assert ("_auth_time" in auth.session["user"]) is (lifetime is not None)
+
+
+@pytest.mark.parametrize(
+    ("user_groups", "expected"),
+    [
+        (lambda username: [f"{username}-team"], ["alice-team"]),
+        ({"alice": ["admin"]}, ["admin"]),
+        (None, []),
+    ],
+)
+def test_login_stores_groups_from_a_dict_or_a_function(user_groups, expected):
+    import base64
+
+    app, auth = _basic_auth_app(user_groups=user_groups)
+    token = base64.b64encode(b"alice:secret").decode()
+    with app.server.test_request_context(headers={"Authorization": f"Basic {token}"}):
+        assert auth.is_authorized() is True
+        assert auth.session["user"] == {"email": "alice", "groups": expected}
 
 
 def test_wrong_password_is_unauthorized():
