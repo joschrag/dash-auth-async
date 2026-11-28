@@ -87,7 +87,9 @@ working without a fresh HTTP request.
 
 With either timeout set, an open page doesn't keep failing callbacks after its session
 ends: it navigates to the logout route (`/oidc/logout`, the page rendered by
-`logout_page`). This happens:
+`logout_page`; see [Custom logout page](#custom-logout-page)). Behind a proxy that
+strips a path prefix (`requests_pathname_prefix="/app/"`), it navigates to
+`/app/oidc/logout`. This happens:
 
 - **at the deadline**, even if the page sends no requests. Every response for a
   logged-in user sets a `dash_auth_deadline` cookie holding the server time and the
@@ -103,6 +105,73 @@ The cookie holds only the two timestamps, so it is readable by JavaScript by des
 The script is added through Dash's inline scripts, so it is covered by
 `app.csp_hashes()` if you use a Content Security Policy. Without a timeout none of this
 is installed and denied callbacks keep the login redirect.
+
+## Custom logout page
+
+Visiting the logout route clears the session and shows a page. By default that is a
+"Logged out successfully" message with a link back to the app. There are three ways to
+change it, from simplest to most flexible.
+
+**1. Your own HTML** with `logout_page`:
+
+```python
+auth = OIDCAuth(
+    app,
+    secret_key="aStaticSecretKey!",
+    logout_page="""
+        <h1>You are signed out</h1>
+        <a href="/">Sign in again</a>
+    """,
+)
+```
+
+**2. A full response** with `logout_page`, to set the status, headers or cookies. Use
+your backend's own response class: `flask.Response`, `quart.Response`, or a Starlette
+response such as `HTMLResponse` on FastAPI.
+
+```python
+from flask import Response
+
+auth = OIDCAuth(
+    app,
+    secret_key="aStaticSecretKey!",
+    logout_page=Response(
+        "<h1>You are signed out</h1>",
+        mimetype="text/html",
+        headers={"Clear-Site-Data": '"cache"'},
+    ),
+)
+```
+
+`logout_page` is a single value served for every logout. For a page that depends on the
+request or the user, use option 3.
+
+**3. Override `logout()`** in a subclass. Call `super().logout()` first: it clears the
+session and closes the user's open WebSocket and streaming callbacks. Read anything you
+need from the session *before* that call.
+
+```python
+from flask import redirect
+
+class MyOIDCAuth(OIDCAuth):
+    def logout(self):
+        super().logout()
+        return redirect("https://example.com/goodbye")
+```
+
+On Quart and FastAPI, `logout()` stays a plain `def`; return a string or your backend's
+response class.
+
+**Moving the route.** `logout_route` (default `/oidc/logout`) sets where the logout
+page lives. Point your logout links at it. The [session timeout](#session-timeout)
+screen follows it automatically.
+
+```python
+auth = OIDCAuth(app, secret_key="aStaticSecretKey!", logout_route="/signed-out")
+```
+
+Like the other OIDC routes, `logout_route` lives at the server root, not under
+`url_base_pathname`.
 
 ## Running behind a reverse proxy
 
