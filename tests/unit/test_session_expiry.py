@@ -224,6 +224,41 @@ def test_without_a_timeout_nothing_changes(backend):
     assert cookies == []
 
 
+@pytest.mark.parametrize(
+    ("dash_kwargs", "logout_route", "expected"),
+    [
+        # Proxy strips "/app": the browser must request it with the prefix.
+        (
+            {"requests_pathname_prefix": "/app/", "routes_pathname_prefix": "/"},
+            "/oidc/logout",
+            "/app/oidc/logout",
+        ),
+        (
+            {"requests_pathname_prefix": "/app/", "routes_pathname_prefix": "/"},
+            "/bye",
+            "/app/bye",
+        ),
+        # No proxy: the OIDC routes live at the server root, outside "/app/".
+        ({"url_base_pathname": "/app/"}, "/oidc/logout", "/oidc/logout"),
+        ({}, "/oidc/logout", "/oidc/logout"),
+    ],
+)
+def test_page_script_sends_the_browser_to_the_proxied_logout_url(
+    dash_kwargs, logout_route, expected
+):
+    """Regression: behind a prefix-stripping proxy the script navigated to the
+    server-side route, outside the app, instead of the browser-facing URL."""
+    app = Dash("session_expiry_prefix", **dash_kwargs)
+    OIDCAuth(
+        app,
+        secret_key="Test",
+        logout_route=logout_route,
+        session_absolute_timeout=ONE_HOUR,
+    )
+    (script,) = app._inline_scripts
+    assert f'var LOGOUT = "{expected}";' in script
+
+
 def test_ignored_idle_timeout_does_not_drive_the_page_deadline():
     """Regression: with a user-installed SessionMiddleware on FastAPI,
     ``session_idle_timeout`` is ignored server-side; the page must not get an

@@ -202,8 +202,16 @@ class OIDCAuth(Auth):
         )
         if self._expiry_screen:
             self.backend.register_response_cookie(app.server, self._deadline_cookie)
+            # The script runs in the browser, so it needs the browser-facing
+            # URL. Dash requires routes_pathname_prefix to end
+            # requests_pathname_prefix; the part before it is what a proxy
+            # strips (e.g. "/app"), and the OIDC routes sit right under it.
+            cfg = app.config
+            proxy_prefix = cfg.requests_pathname_prefix[
+                : -len(cfg.routes_pathname_prefix)
+            ]
             # Per-app inline script; Dash includes it in its CSP hashes.
-            app._inline_scripts.append(page_script(logout_route))
+            app._inline_scripts.append(page_script(proxy_prefix + logout_route))
 
         # Check that the login and callback rules have an <idp> placeholder
         if not re.findall(r"/<idp>(?=/|$)", login_route):
