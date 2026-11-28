@@ -157,6 +157,22 @@ def test_after_logged_in_stamps_auth_time_only_with_a_lifetime(lifetime):
     assert ("_auth_time" in auth.backend.session["user"]) is (lifetime is not None)
 
 
+def test_after_logged_in_keeps_the_stamp_callback_already_set():
+    """``callback()`` stamps the login before ``after_logged_in`` runs; the
+    default ``after_logged_in`` must keep that stamp rather than re-stamp."""
+    auth = object.__new__(OIDCAuth)
+    auth.app = Dash(__name__)
+    auth.backend = FakeBackend()
+    auth.log_signins = False
+    auth._session_absolute_timeout = ONE_HOUR
+    auth.get_oauth_client = lambda idp: SimpleNamespace(client_kwargs={"scope": ""})
+
+    user = {"email": "a.b@mail.com", "_auth_time": 1234}
+    auth.after_logged_in(user, "oidc", {"userinfo": user})
+
+    assert auth.backend.session["user"]["_auth_time"] == 1234
+
+
 def test_ws_public_callback_does_not_expose_an_expired_user(monkeypatch):
     """A public callback over WS may run for an expired session, but must not
     see that session's user (HTTP pops it first; WS must match).

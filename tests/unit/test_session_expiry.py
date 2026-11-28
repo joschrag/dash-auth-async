@@ -259,6 +259,41 @@ def test_page_script_sends_the_browser_to_the_proxied_logout_url(
     assert f'var LOGOUT = "{expected}";' in script
 
 
+def test_custom_backend_without_the_cookie_hook_gets_no_cookie():
+    """The base ``register_response_cookie`` is a no-op: a custom backend that
+    doesn't implement it simply doesn't get the expiry screen."""
+    from dash_auth_async.backends import Backend
+
+    class CustomBackend(Backend):  # implements only the abstract methods
+        def has_request_context(self):
+            return False
+
+        def register_auth_hook(self, server, needs_body, decide):
+            pass
+
+        def url_for(self, endpoint, **values):
+            return endpoint
+
+        def redirect(self, location):
+            return location
+
+    calls = []
+    backend = CustomBackend()
+    backend.register_response_cookie(object(), lambda *a: calls.append(a))
+    assert calls == []
+
+
+def test_fastapi_cookie_middleware_passes_lifespan_through():
+    """The cookie middleware only touches HTTP responses; lifespan (and
+    WebSocket) traffic must reach the app untouched, or startup breaks."""
+    pytest.importorskip("fastapi")
+    from starlette.testclient import TestClient
+
+    app = _app("fastapi", session_absolute_timeout=ONE_HOUR)
+    with TestClient(app.server) as client:  # runs lifespan startup/shutdown
+        assert client.get(SEED).status_code == 200
+
+
 def test_ignored_idle_timeout_does_not_drive_the_page_deadline():
     """Regression: with a user-installed SessionMiddleware on FastAPI,
     ``session_idle_timeout`` is ignored server-side; the page must not get an
