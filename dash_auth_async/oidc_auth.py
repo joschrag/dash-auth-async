@@ -164,11 +164,13 @@ class OIDCAuth(Auth):
         ).bind("")
 
         max_age = as_timedelta(session_idle_timeout, "session_idle_timeout")
+        # Pass max_age only when set: a custom Backend overriding the 2.0
+        # setup_session signature (no max_age) keeps working without a timeout.
+        extra = (
+            {} if max_age is None else {"max_age": math.ceil(max_age.total_seconds())}
+        )
         applied = self.backend.setup_session(
-            app.server,
-            secret_key,
-            secure_session,
-            max_age=None if max_age is None else math.ceil(max_age.total_seconds()),
+            app.server, secret_key, secure_session, **extra
         )
 
         if not self.backend.session_configured(app.server):

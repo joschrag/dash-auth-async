@@ -20,6 +20,27 @@ def clock(monkeypatch):
     return offset
 
 
+def test_oidc_auth_accepts_a_backend_with_the_2_0_setup_session_signature():
+    """Regression: ``OIDCAuth`` always passed ``max_age=``, so a custom backend
+    overriding ``setup_session`` without it (the 2.0 signature) raised
+    ``TypeError`` at construction, even with no idle timeout set."""
+    pytest.importorskip("authlib", reason="OIDC extra dependencies are not installed")
+    from dash import Dash
+
+    from dash_auth_async import OIDCAuth
+
+    calls = []
+
+    class OldBackend(FlaskBackend):
+        # The 2.0 signature without max_age is the trigger under test.
+        def setup_session(self, server, secret_key, secure_session=False):  # ty: ignore[invalid-method-override]
+            calls.append(secret_key)
+            super().setup_session(server, secret_key, secure_session)
+
+    OIDCAuth(Dash(__name__), secret_key="Test!", backend=OldBackend())
+    assert calls == ["Test!"]
+
+
 def _flask_app(max_age):
     app = flask.Flask(__name__)
     FlaskBackend().setup_session(app, "Test!", max_age=max_age)
