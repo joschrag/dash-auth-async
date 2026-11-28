@@ -21,6 +21,8 @@ ROUTE = "/signed-out"
 
 def _native_response(backend):
     """An HTML response with a custom header, in the backend's own class."""
+    # Runs before _app()'s skip: without the extra, skip instead of erroring.
+    pytest.importorskip("flask" if backend == "flask" else backend)
     if backend == "flask":
         import flask
 

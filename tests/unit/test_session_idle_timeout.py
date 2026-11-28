@@ -144,6 +144,7 @@ def test_fastapi_session_expires_after_idle_time(clock):
 
 
 def test_fastapi_without_max_age_keeps_starlette_default():
+    pytest.importorskip("fastapi")
     from starlette.middleware.sessions import SessionMiddleware
 
     app, _ = _fastapi_app(None)
