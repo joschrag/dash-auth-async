@@ -163,7 +163,7 @@ class Auth(ABC):
             # that is a list/string/number) as unauthorised rather than
             # crashing with AttributeError/KeyError → 500.
             if not body or not isinstance(body, dict):
-                return self.login_request()
+                return self._deny_callback()
 
             # Public callbacks pass, and so do multiplexed stream downlink/cancel
             # requests: they carry no output to check, Dash binds them to this
@@ -189,7 +189,7 @@ class Auth(ABC):
             return dispatch_gate_response(self.app, body) if is_callback else None
 
         # Otherwise, ask the user to log in
-        return self.login_request()
+        return self._deny_callback() if is_callback else self.login_request()
 
     def authorize_ws(self, payload: dict | None, user: dict | None) -> bool:
         """Decide whether a WebSocket callback_request may run.
@@ -221,6 +221,17 @@ class Auth(ABC):
             return True
 
         return user is not None and not self._is_expired(user)
+
+    def _deny_callback(self):
+        """Response for a callback request that needs a login.
+
+        Defaults to ``login_request()``; ``OIDCAuth`` overrides it, since a
+        callback ``fetch`` can't follow its redirect to the IdP.
+
+        Returns:
+            The rejection response.
+        """
+        return self.login_request()
 
     def _stamp_login_time(self, user: dict | None) -> None:
         """Record the login time on ``user`` for the ``session_absolute_timeout`` check.

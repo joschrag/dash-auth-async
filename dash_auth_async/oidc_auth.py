@@ -5,6 +5,7 @@ import logging
 import math
 import os
 import re
+from datetime import timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,7 @@ from werkzeug.routing import Map, Rule
 from dash_auth_async.auth import Auth, Duration, as_timedelta
 
 from .backends import Backend, detect_backend
+from .session_expiry import deadline_cookie_header, page_script
 from .stream_revocation import (
     SESSION_ID_KEY,
     ensure_session_id,
@@ -162,7 +164,7 @@ class OIDCAuth(Auth):
         ).bind("")
 
         max_age = as_timedelta(session_idle_timeout, "session_idle_timeout")
-        self.backend.setup_session(
+        applied = self.backend.setup_session(
             app.server,
             secret_key,
             secure_session,
@@ -186,6 +188,22 @@ class OIDCAuth(Auth):
                 """)
 
         self.oauth = self.backend.make_oauth(app.server)
+
+        # Expiry screen: tell the page its deadline and send it to the logout
+        # page when it passes (see session_expiry). Only with a timeout set.
+        # The applied value: a user-installed FastAPI SessionMiddleware ignores
+        # ours, and the page must not log out before the server does.
+        self._session_idle_timeout = (
+            None if applied is None else timedelta(seconds=applied)
+        )
+        self._secure_session = secure_session
+        self._expiry_screen = (
+            applied is not None or self._session_absolute_timeout is not None
+        )
+        if self._expiry_screen:
+            self.backend.register_response_cookie(app.server, self._deadline_cookie)
+            # Per-app inline script; Dash includes it in its CSP hashes.
+            app._inline_scripts.append(page_script(logout_route))
 
         # Check that the login and callback rules have an <idp> placeholder
         if not re.findall(r"/<idp>(?=/|$)", login_route):
@@ -211,6 +229,29 @@ class OIDCAuth(Auth):
         self.backend.add_route(
             app.server, callback_route, callback_view, "oidc_callback", ["GET"]
         )
+
+    def _deadline_cookie(self, user: dict | None, cookies) -> str | None:
+        return deadline_cookie_header(
+            user,
+            cookies,
+            self._session_idle_timeout,
+            self._session_absolute_timeout,
+            secure=self._secure_session,
+        )
+
+    def _deny_callback(self):
+        """Reject a callback with a plain ``401``.
+
+        The expiry script reads the deadline cookie after each ``fetch``; a
+        login redirect would make ``fetch`` follow it to the IdP and fail
+        (CORS) first. Without a timeout, keep the inherited redirect.
+
+        Returns:
+            The rejection response.
+        """
+        if not self._expiry_screen:
+            return super()._deny_callback()
+        return "Login required", 401
 
     def register_provider(self, idp_name: str, **kwargs):
         """Register an OpenID Connect provider.

@@ -54,13 +54,11 @@ set `max_age` on it instead (`session_idle_timeout` is then ignored with a warni
 >
 > - **`dcc.Interval` shorter than the timeout:** every tick fires a callback request
 >   and restarts the timer, so an abandoned tab with a 10 s interval **never** times out.
-> - **`dcc.Interval` longer than the timeout:** the session expires between ticks. The
->   user isn't told when it happens: the logout only takes effect on the next request,
->   and a callback request can't follow the login redirect, so the page stays on screen
->   with failing callbacks until it is reloaded.
+> - **`dcc.Interval` longer than the timeout:** the session expires between ticks, and
+>   the page switches to the logged-out screen (see below) at that moment.
 > - **WebSocket callbacks** (`websocket=True`) don't restart the timer, because no cookie
 >   is written over a WebSocket. A user who only triggers WebSocket callbacks times out
->   while active; their open socket keeps working until it reconnects.
+>   while active.
 >
 > To log out on real inactivity (no mouse or keyboard input), track it in the browser,
 > e.g. a clientside callback that redirects to the logout route, and pause intervals
@@ -84,6 +82,27 @@ before `after_logged_in` runs; an override that stores a *different* dict as
 `session_absolute_timeout` too, but the browser re-sends the credentials on every request and so
 renews the session each time — there it only bounds how long an open WebSocket keeps
 working without a fresh HTTP request.
+
+### When the session ends
+
+With either timeout set, an open page doesn't keep failing callbacks after its session
+ends: it navigates to the logout route (`/oidc/logout`, the page rendered by
+`logout_page`). This happens:
+
+- **at the deadline**, even if the page sends no requests. Every response for a
+  logged-in user sets a `dash_auth_deadline` cookie holding the server time and the
+  session deadline (the earlier of the two timeouts); a script added to the page arms a
+  timer to it. Activity in another tab extends the shared deadline, and the timer
+  re-reads the cookie before acting.
+- **on the next callback** when the session ended early (logout in another tab, a
+  server-side reset). Denied callback requests get a plain `401` instead of the login
+  redirect, and that response deletes the cookie.
+- **on a refused WebSocket callback** (close code `4401`).
+
+The cookie holds only the two timestamps, so it is readable by JavaScript by design.
+The script is added through Dash's inline scripts, so it is covered by
+`app.csp_hashes()` if you use a Content Security Policy. Without a timeout none of this
+is installed and denied callbacks keep the login redirect.
 
 ## Running behind a reverse proxy
 

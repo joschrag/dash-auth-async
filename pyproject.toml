@@ -160,6 +160,9 @@ select = ["FAST","I","D","DOC","PL","UP","PERF","RUF","S"]
 ]
 # Demo app: hardcoded credentials are the point of the example.
 "usage.py" = ["S105"]
+# Each Backend interface hook is one public method; splitting the adapter
+# across classes would scatter one framework's I/O.
+"dash_auth_async/backends.py" = ["PLR0904"]
 
 [tool.ruff.format]
 quote-style = "double"
